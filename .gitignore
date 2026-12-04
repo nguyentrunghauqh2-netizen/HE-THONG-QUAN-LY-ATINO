@@ -221,3 +221,16 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ATINO source archive
+!04_Website/ATINO_Online_SQL_Local/dist/
+!04_Website/ATINO_Online_SQL_Local/dist/**
+.deps/
+*.bak
+*.mdf
+*.ldf
+*.pfx
+*.p12
+*.key
+.env.*
+!.env.example

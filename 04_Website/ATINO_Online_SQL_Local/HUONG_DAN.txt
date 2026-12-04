@@ -1,0 +1,23 @@
+﻿ATINO ONLINE V25 CHẠY CỤC BỘ VỚI SQL SERVER
+
+Mở http://127.0.0.1:5001. Dùng cùng tài khoản SQL ATINO đã đặt mật khẩu bằng DAT_MAT_KHAU.bat trong thư mục 04_Website. Tài khoản mẫu quản lý là atino_demo_01.
+
+Nếu cần khởi động lại, chạy CHAY_ATINO_V25_LOCAL.bat. Bản giao diện dùng Flask, ODBC và cấu hình kết nối của thư mục 04_Website trên máy này. Hai thủ tục SQL giữ các tham số cũ và có thêm mã chứng từ trực tuyến tùy chọn để xử lý cùng một yêu cầu đúng một lần.
+
+Để bán và đổi, trong Nhân viên và ca làm, chọn ngày hiện tại và Phân ca cho tài khoản thực hiện. Các ca và hóa đơn thử đã được hoàn tác.
+
+Quản lý chốt ca ngay trong Nhân viên và ca làm. Chọn ca, bấm Đối chiếu, nhập số tiền mặt và chuyển khoản thực tế rồi bấm Chốt ca. Mở lại phần Đối chiếu để xem số tiền đã lưu.
+
+Hóa đơn bán hiển thị số hóa đơn bằng chữ số. Giá niêm yết nhập theo nghìn đồng. Đơn giá sau giảm được tính đến đồng. Tổng hóa đơn tiền mặt làm tròn đến nghìn đồng, từ 500 đ làm tròn lên. Chuyển khoản thu đúng tổng tiền hàng. Trên hóa đơn, khoản làm tròn được ghi riêng. Sau khi sao lưu, chạy lần lượt Cap_nhat_hoa_don_v25.sql, Cap_nhat_dieu_chinh_hoa_don_da_chot.sql và Cap_nhat_lam_tron_tien_mat.sql.
+
+Quản lý có thể sửa số lượng, mặt hàng và phương thức thanh toán. Hóa đơn đã có phiếu đổi giữ nguyên mặt hàng đã ghi. Khi ca đã chốt, ghi lý do điều chỉnh, đối chiếu lại số thực nhận của cả ca rồi lưu. Lịch sử ghi người sửa và số liệu trước, sau khi điều chỉnh.
+
+Nhập kho, xuất kho, bán, đổi, danh mục, tồn kho, lịch sử chứng từ và phân ca dùng cơ sở dữ liệu SQL Server. Nhân viên lập phiếu nhập bằng cách chọn mặt hàng và ghi số thực nhận. Hệ thống tự cấp mã khi xác nhận phiếu. Phiếu nhập cộng số thực nhận. Phiếu xuất chỉ ghi nhận khi đủ tồn.
+
+Trong Sản phẩm và tồn kho, mở sản phẩm để sửa thông tin mẫu và biến thể. Giá bán của mẫu đã xuất hiện trong chứng từ được khóa để giữ đúng số tiền lịch sử. Màu và kích cỡ của biến thể có tồn hoặc đã có chứng từ được giữ theo mã cũ. Mẫu mới mặc định dùng đơn vị Chiếc và có thể chọn Cái. Quần áo chọn cỡ S đến 3XL. Phụ kiện một cỡ tự dùng Freesize.
+
+Khách hàng dùng bảng KHACH_HANG, tổng cộng 18 bảng. Khi lập hóa đơn, chọn khách theo tên và số điện thoại hoặc Khách hàng mới để nhập tên và số điện thoại bắt buộc. Khách mới được lưu khi thanh toán thành công. Số điện thoại trùng được nhận diện là cùng một khách. Hóa đơn lưu mã khách, tên và số điện thoại lúc mua. Trong Hóa đơn bán, bấm Khách hàng để tìm khách, xem số lần mua và tổng thanh toán. Khách có từ hai hóa đơn hoàn tất được tính là khách quay lại. Chạy Cap_nhat_khach_hang.sql sau các bản cập nhật trước đó.
+
+Khi lập hoặc điều chỉnh hóa đơn, phải chọn khách đã lưu hoặc nhập đầy đủ tên và số điện thoại hợp lệ. Mục mặc định là Khách hàng mới.
+
+Quản lý chọn một ca cửa hàng đang mở hôm nay để bán hoặc đổi hàng, không cần được phân ca riêng. Nhân viên vẫn cần được phân công vào đúng ca đang mở. Chứng từ lưu mã người thực hiện và mã ca thực tế. Phiếu đổi hiển thị Người thực hiện và vai trò Quản lý nếu người thao tác là quản lý. Cập nhật bằng Cap_nhat_quyen_quan_ly_ca.sql sau các bản cập nhật trước.
