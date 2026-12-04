@@ -1022,8 +1022,8 @@
   function returnSelectionHtml(invoice) {
     if (!invoice) return '';
     const rows = invoiceRemainder(invoice);
-    return '<div class="am-table-wrap"><table class="am-table"><thead><tr><th scope="col">Sản phẩm đem đổi</th><th scope="col">Đã mua</th><th scope="col">Đã đổi</th><th scope="col">Còn được đổi</th><th scope="col">Số lượng đổi</th></tr></thead><tbody>' + rows.map(row =>
-        '<tr data-return-row data-code="' + E(row.code) + '" data-size="' + E(row.size) + '"><td><label class="op-return-item"><input type="checkbox" data-return-choose' + (row.remaining <= 0 ? ' disabled' : '') + ' aria-label="Chọn đổi ' + E(row.name + ' · ' + row.size) + '"><span><strong>' + E(row.name) + '</strong><br><span class="am-muted">' + E(row.code) + ' · ' + E(row.size) + '</span></span></label></td><td>' + row.qty + '</td><td>' + row.returned + '</td><td>' + row.remaining + '</td><td><label class="am-field"><input class="op-return-qty" type="number" data-return-qty min="1" max="' + row.remaining + '" step="1" value="1" disabled aria-label="Số lượng đổi ' + E(row.name + ' · ' + row.size) + '"></label></td></tr>'
+    return '<div class="am-table-wrap"><table class="am-table"><thead><tr><th scope="col">Sản phẩm đem đổi</th><th scope="col">Đơn giá thực trả</th><th scope="col">Đã mua</th><th scope="col">Đã đổi</th><th scope="col">Còn được đổi</th><th scope="col">Số lượng đổi</th></tr></thead><tbody>' + rows.map(row =>
+        '<tr data-return-row data-code="' + E(row.code) + '" data-size="' + E(row.size) + '"><td><label class="op-return-item"><input type="checkbox" data-return-choose' + (row.remaining <= 0 ? ' disabled' : '') + ' aria-label="Chọn đổi ' + E(row.name + ' · ' + row.size) + '"><span><strong>' + E(row.name) + '</strong><br><span class="am-muted">' + E(row.code) + ' · ' + E(row.size) + '</span></span></label></td><td>' + M.money(row.paidUnit) + '</td><td>' + row.qty + '</td><td>' + row.returned + '</td><td>' + row.remaining + '</td><td><label class="am-field"><input class="op-return-qty" type="number" data-return-qty min="1" max="' + row.remaining + '" step="1" value="1" disabled aria-label="Số lượng đổi ' + E(row.name + ' · ' + row.size) + '"></label></td></tr>'
       ).join('') + '</tbody></table></div>';
   }
   function exchangeInputs(form, editor) {
@@ -1077,6 +1077,7 @@
     }
     M.dialog({ title: 'Lập phiếu đổi hàng', wide: true, submitLabel: 'Kiểm tra đổi hàng', body:
       '<div class="am-form-grid op-exchange-top">' + field('Hóa đơn gốc *', '<select name="invoiceId" required><option value="">Chọn hóa đơn cần đổi</option>' + invoices.map(doc => option(doc.id, doc.id + ' · ' + dateText(doc.when) + ' · ' + invoiceCustomer(doc) + ' · ' + M.money(paidTotal(doc)))).join('') + '</select>') + shiftField + '</div>' +
+      '<div class="am-actions" style="margin-top:10px"><button type="button" class="am-btn secondary small" data-view-original disabled>Xem hóa đơn gốc</button></div>'+
       '<section class="op-exchange-return"><h3>Hàng khách đem đổi</h3><div data-return-selection><p class="op-exchange-empty">Chọn hóa đơn gốc để xem và chọn hàng đem đổi.</p></div></section>' +
       '<div class="am-form-grid">' + '<div class="am-span-2"><p class="op-help">Đổi ngang giá hoặc cao hơn số tiền đã trả. Thu phần chênh lệch, không hoàn tiền.</p></div>' +
       field('Lý do đổi *', '<select name="reason" required>' + option('', 'Chọn lý do đổi') + ERP.exchangeReasons.map(reason => option(reason, reason)).join('') + option('other', 'Khác') + '</select>') +
@@ -1103,8 +1104,15 @@
           otherReason.disabled = !isOther;
           otherReason.required = isOther;
         });
+        const viewOriginal = form.querySelector('[data-view-original]');
+        viewOriginal.onclick = () => {
+          const invoice = invoices.find(row=>row.id === form.elements.invoiceId.value);
+          if (invoice) M.dialog({title:'Hóa đơn gốc '+invoice.id,body:window.AtinoDocuments.saleReceiptHtml(invoice,
+            {staff:M.data.staff,customers:M.data.customers})});
+        };
         form.elements.invoiceId.addEventListener('change', () => {
           const invoice = invoices.find(row => row.id === form.elements.invoiceId.value);
+          viewOriginal.disabled = !invoice;
           form.querySelector('[data-return-selection]').innerHTML = returnSelectionHtml(invoice);
           invalidate();
         });

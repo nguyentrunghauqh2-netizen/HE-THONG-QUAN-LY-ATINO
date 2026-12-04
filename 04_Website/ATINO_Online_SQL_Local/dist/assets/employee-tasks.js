@@ -50,9 +50,10 @@
     const available = invoice.items.filter(item => item.available > 0);
     if (!available.length) {card.textContent='Hóa đơn không còn sản phẩm để đổi.';return;}
     card.innerHTML = '<form class="ae-task-form"><h2>Hóa đơn ' + e(invoice.id) + '</h2>' +
+      '<button type="button" class="ae-btn secondary" data-view-original>Xem hóa đơn gốc</button>' +
       '<fieldset class="ae-task-group"><legend>Hàng khách đem đổi</legend><div class="ae-return-items">' +
       available.map((item,index) => '<label><span><strong>' + e(item.name) + '</strong><small>' + e(item.code + ' · ' + item.size) +
-        ' · Đổi tối đa ' + item.available + '</small></span><input class="field" data-return="' + index + '" type="number" min="0" max="' + item.available + '" step="1" value="0"></label>').join('') +
+        ' · Đơn giá thực trả ' + e(ERP.money(item.paidTotal / item.qty)) + ' · Đổi tối đa ' + item.available + '</small></span><input class="field" data-return="' + index + '" type="number" min="0" max="' + item.available + '" step="1" value="0"></label>').join('') +
       '</div></fieldset><fieldset class="ae-task-group"><legend>Hàng giao thay thế</legend><div data-replacements></div>' +
       '<button type="button" class="ae-btn secondary" data-add>Thêm hàng giao</button></fieldset>' +
       '<div class="ae-exchange-fields"><label>Lý do đổi<select name="reason" class="field">' + ERP.exchangeReasons.map(reason => '<option>' + e(reason) + '</option>').join('') +
@@ -63,6 +64,19 @@
       '<p role="alert" data-exchange-error hidden></p><div class="ae-task-actions"><div data-exchange-payment hidden aria-live="polite"></div>' +
       '<button class="ae-btn" type="submit">Tính tiền bù</button></div></form>';
     const form = card.querySelector('form');
+    form.querySelector('[data-view-original]').onclick = () => {
+      const original = state.movements.find(doc=>doc.type==='sale' && doc.id===invoice.id) || invoice;
+      const dialog = document.createElement('dialog');
+      dialog.className='ae-dialog';
+      dialog.setAttribute('aria-label','Hóa đơn gốc '+invoice.id);
+      dialog.innerHTML='<header><h2>Hóa đơn gốc '+e(invoice.id)+'</h2></header><div class="ae-dialog-body">'+
+        window.AtinoDocuments.saleReceiptHtml(original,{staff:state.staff,customers:state.customers})+
+        '</div><footer><button type="button" class="ae-btn secondary">Đóng</button></footer>';
+      document.querySelector('#employee-app').append(dialog);
+      dialog.querySelector('button').onclick=()=>dialog.close();
+      dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+      dialog.showModal();
+    };
     const targets = form.querySelector('[data-replacements]');
     const submit = form.querySelector('[type=submit]');
     const payment = form.querySelector('[data-exchange-payment]');

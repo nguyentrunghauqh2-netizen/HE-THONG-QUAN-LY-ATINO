@@ -25,6 +25,10 @@ Quản lý chọn ca cửa hàng đang mở để bán và đổi hàng. Nhân v
 
 Link đang dùng là https://atino-quan-ly-online.dvfbnth-9878.chatgpt.site.
 
-Mã chuyển tiếp API đã được chuẩn bị và lưu thành phiên bản 26. Kết nối tạm tới máy SQL chưa hoạt động ổn định, nên GPT Site đã được đưa lại phiên bản 25. Cần khôi phục kết nối HTTPS rồi xuất bản phiên bản 26 để dùng chung dữ liệu SQL qua link này.
+GPT Site đang phát hành phiên bản 26 và chuyển tiếp đến API SQL qua Cloudflare Tunnel. Đã kiểm tra API phiên hoạt động với cơ sở dữ liệu ATINO và API dữ liệu yêu cầu đăng nhập.
+
+Đây là kết nối tạm. Máy chạy web, SQL Server và tiến trình Cloudflare cần được giữ hoạt động. Khi tạo tunnel mới, cập nhật biến môi trường hosting `ATINO_API_ORIGIN` rồi triển khai lại phiên bản đã lưu. Địa chỉ tunnel và thông tin xác thực được quản lý riêng trên máy và dịch vụ hosting.
+
+Ô tiền giữ số đang nhập và định dạng hàng nghìn khi rời ô. Màn đổi hàng của quản lý và nhân viên có nút xem hóa đơn gốc và hiển thị đơn giá thực trả của hàng đem đổi.
 
 Tệp cấu hình bí mật, mật khẩu thật, khóa truy cập, thư viện cài trên máy và bản sao lưu cơ sở dữ liệu được giữ tại máy chạy.
