@@ -709,7 +709,9 @@ function editProduct(code,onCreated){
 M.createReceiptProduct=onCreated=>editProduct(undefined,onCreated);
 function productDocumentTable(docs,code){
  const types={receipt:'Nhập kho',dispatch:'Xuất kho',transfer:'Điều chuyển cũ',restock:'Nhập lại hàng',sale:'Bán hàng',exchange:'Đổi hàng'};
- const units=items=>(items||[]).reduce((sum,item)=>sum+(item.code===code?n(item.qty):0),0);
+ const selected=M.data.products.find(p=>p.code===code);
+ const codes=new Set(M.data.products.filter(p=>selected&&(p.modelCode||p.code)===(selected.modelCode||selected.code)).map(p=>p.code));
+ const units=items=>(items||[]).reduce((sum,item)=>sum+(codes.has(item.code)?n(item.qty):0),0);
  const rows=docs.map(doc=>{
   const qty=units(doc.items);
   let movement=number.format(qty);
@@ -736,23 +738,22 @@ function showProduct(code){
   (doc.items||[]).some(item=>stock.sizes.some(v=>v.code===item.code)) || (doc.returnedItems||[]).some(item=>stock.sizes.some(v=>v.code===item.code))
  ).sort((a,b)=>n(b.when)-n(a.when));
  const variants=stock.sizes.filter(row=>row.size!=='Chưa phân size'||row.total);
- const declared = new Set(stock.sizes.map(row=>row.size));
- const lowSizes = new Set(sizeNeedsReplenishment(product).map(row=>row.size));
- const variantRows=variants.map(row=>{
-  const hasSize=row.size!=='Chưa phân size';
-  const low=lowSizes.has(row.size);
-  const [label,tone]=hasSize&&!declared.has(row.size)?['Ngừng nhập','neutral']:row.total<=0?['Hết hàng','red']:low?['Sắp hết','amber']:['Còn hàng','green'];
-  return `<tr><td>${e(row.size)}<small class="am-muted">${e(row.color)}</small></td><td class="am-right">${number.format(row.total)}</td><td>${M.badge(label,tone)}</td>
-   <td class="am-right">${hasSize?`<button type="button" class="am-btn ghost small" data-label-code="${e(row.code)}" data-label-size="${e(row.size)}" aria-label="In tem QR cỡ ${e(row.size)}">In tem QR</button>`:''}</td></tr>`;
+ const colors=[...new Set(variants.map(row=>row.color))];
+ const sizeNames=[...new Set(variants.map(row=>row.size))];
+ const variantRows=sizeNames.map(size=>{
+  const rows=variants.filter(row=>row.size===size);
+  const counts=colors.map(color=>rows.filter(row=>row.color===color).reduce((sum,row)=>sum+row.total,0));
+  const labels=rows.map(row=>`<button type="button" class="am-btn ghost small" data-label-code="${e(row.code)}" data-label-size="${e(size)}" aria-label="In tem QR ${e(row.color)} cỡ ${e(size)}">${e(row.color)}</button>`).join(' ');
+  return `<tr><td><strong>${e(size)}</strong></td>${counts.map(qty=>`<td>${number.format(qty)}</td>`).join('')}<td><strong>${number.format(counts.reduce((sum,qty)=>sum+qty,0))}</strong></td><td>${labels}</td></tr>`;
  });
  const dialog=M.dialog({title:product.name,wide:true,body:`<div class="am-product-detail-head">
-  ${productArt(product,true)}<div><strong>${e(code)}</strong><p>${e(product.category)} · ${sellingPriceHtml(product)}</p></div>
+  ${productArt(product,true)}<div><strong>${e(product.modelCode||code)}</strong><p>${e(product.category)} · ${sellingPriceHtml(product)}</p></div>
   <button class="am-btn secondary small" type="button" data-detail-edit>Chỉnh sửa</button></div>
   ${product.description?`<p>${e(product.description)}</p>`:''}
   <div class="am-detail-stats"><div><span>Tồn kho</span><strong>${number.format(stock.total)} ${e(unit)}</strong></div>
   <div><span>Đã bán trong tháng</span><strong>${number.format(sold)} ${e(unit)}</strong>${monthlySalesBadge(sold)}</div></div>
-  <h3 class="am-subheading">Theo kích cỡ</h3>
-  ${overviewTable(['Kích cỡ','Tồn kho','Trạng thái','Tem'],variantRows,'Sản phẩm chưa có kích cỡ')}
+  <h3 class="am-subheading">Tồn theo màu và kích cỡ</h3>
+  ${overviewTable(['Kích cỡ',...colors,'Tổng','In tem QR theo màu'],variantRows,'Sản phẩm chưa có kích cỡ')}
   <div class="am-product-doc-head"><h3 class="am-subheading">Chứng từ gần nhất</h3>
   <select aria-label="Loại chứng từ của sản phẩm" data-doc-type><option value="all">Tất cả chứng từ</option><option value="sale">Hóa đơn bán</option></select></div>
   <div class="am-product-docs" data-doc-table>${productDocumentTable(docs,code)}</div>`,
