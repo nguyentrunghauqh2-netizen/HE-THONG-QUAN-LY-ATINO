@@ -65,7 +65,7 @@
         <div class="atino-account-grid">
           ${field('Họ tên', 'name', profile.name, 'text', 'required maxlength="120"')}
           ${field('Số điện thoại', 'phone', profile.phone, 'tel', 'maxlength="25"')}
-          ${field('Địa chỉ', 'address', profile.address, 'text', 'maxlength="250"')}
+          <label>Tỉnh / Thành phố<select class="field" name="address"><option value="">Chọn tỉnh / thành phố</option>${(profile.address && !window.AtinoProvinces.includes(profile.address) ? [profile.address] : []).concat(window.AtinoProvinces).map(name=>`<option value="${safe(name)}"${name===profile.address?' selected':''}>${safe(name)}</option>`).join('')}</select></label>
         </div>
         <div class="atino-account-actions">
           <button type="button" class="secondary" data-account-password>Đổi mật khẩu</button>

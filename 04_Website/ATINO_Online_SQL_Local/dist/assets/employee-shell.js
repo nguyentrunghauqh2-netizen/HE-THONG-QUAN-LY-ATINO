@@ -148,11 +148,11 @@
   function renderProductOptions(line, products, query = '') {
     const select = line.querySelector('[name="item"]');
     const previous = select.value;
-    const choices = products.filter(product => product.code === previous || Search.match([product.code, product.name, product.category], query));
+    const choices = window.AtinoProductGroups.groups(products,false).filter(product => product.code === previous || Search.match([product.code, product.name, product.category], query));
     const placeholder = query.trim() && !choices.length ? 'Không tìm thấy sản phẩm' : 'Chọn sản phẩm';
     select.replaceChildren(new Option(placeholder, ''));
     for (const product of choices) {
-      const label = product.code + ' · ' + product.name + (product.labelInfo?.color ? ' · ' + product.labelInfo.color : '') + (product.active === false ? ' · Ngừng bán' : '');
+      const label = (product.modelCode||product.code) + ' · ' + product.name + (product.active === false ? ' · Ngừng bán' : '');
       select.add(new Option(label, product.code));
     }
     select.value = choices.some(product => product.code === previous) ? previous : '';

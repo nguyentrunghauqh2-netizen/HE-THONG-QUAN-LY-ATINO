@@ -9,7 +9,8 @@
   const stockStates = {receipt:documentFilters(),dispatch:documentFilters()};
   const salesState = documentFilters('month');
   const returnState = documentFilters();
-  const standardSizes = ['S', 'M', 'L', 'XL', 'XXL'];
+  const standardSizes = ['S', 'M', 'L', 'XL', '2XL', '3XL'];
+  const Groups=window.AtinoProductGroups;
   const unitFor = code => window.AtinoCatalog?.unitFor(product(code)) || 'sản phẩm';
   const E = value => M.esc(value == null ? '' : String(value));
   const num = value => Number(value) || 0;
@@ -28,7 +29,7 @@
   const paidItems = doc => doc.type === 'sale' ? ERP.salePaidItems(doc) : doc.items;
   const newest = list => [...list].sort((a, b) => (new Date(b.when || 0).getTime() || 0) - (new Date(a.when || 0).getTime() || 0));
   const activeProducts = (kind = 'sale') => (M.data.products || []).filter(row => row.active !== false || kind === 'dispatch' && (M.data.balances || []).some(balance => balance.code === row.code && num(balance.total) > 0));
-  const productOptionLabel = row => [row.code, row.name, row.labelInfo?.color, row.sizes?.length === 1 ? row.sizes[0] : '', row.active === false ? 'Ngừng bán' : ''].filter(Boolean).join(' · ');
+  const productOptionLabel = row => [row.modelCode || row.code, row.name,  row.active === false ? 'Ngừng bán' : ''].filter(Boolean).join(' · ');
   const invoiceCustomer = doc => doc.customerName || customer(doc.customerId)?.name || 'Khách lẻ';
   const option = (value, label, selected) => '<option value="' + E(value) + '"' + (String(value) === String(selected) ? ' selected' : '') + '>' + E(label) + '</option>';
   const key = row => row.code + '\u0001' + (row.size || 'Chưa phân size');
@@ -41,13 +42,12 @@
     return ['year', 'month', 'day'].map(type => parts.find(part => part.type === type).value).join('-');
   }
   function available(code, size) {
-    return M.data.stock.byProduct.get(code)?.sizes.find(row => row.size === size)?.total ?? 0;
+    return M.data.stock.byProduct.get(Groups.resolve(M.data.products,code,size))?.sizes.find(row => row.size === size)?.total ?? 0;
   }
-  function sizesFor(code, kind) {
-    const declared = ERP.sizesFor?.(product(code)) || standardSizes;
-    if (kind === 'receipt') return declared;
-    return [...new Set([...declared, ...(M.data.balances || []).filter(row => row.code === code).map(row => row.size || 'Chưa phân size')])];
+  function sizesFor(code, kind, color) {
+    return Groups.sizes(M.data.products,code,color);
   }
+
   function status(doc) {
     if (ERP.isVoidedSale(doc)) return M.badge('Đã hủy', 'neutral');
     if (doc.type === 'receipt') return M.badge('Nhập kho', 'green');
@@ -279,12 +279,13 @@
   function setupLines(form, id, kind, changed, invoice, initialLines) {
     const host = form.querySelector('[data-line-editor="' + id + '"]');
     const body = host.querySelector('[data-line-body]');
-    let products = activeProducts(kind);
+    let products = Groups.groups(activeProducts(kind),false);
     const removedLines=[];
     let sequence = 0;
     function read() {
       return [...body.querySelectorAll('[data-line-row]')].map(row => {
-        const line = { code: row.querySelector('[data-line-code]').value, size: row.querySelector('[data-line-size]').value, qty: num(row.querySelector('[data-line-qty]').value) };
+        const size=row.querySelector('[data-line-size]').value;
+        const line = { code: Groups.resolve(M.data.products,row.querySelector('[data-line-code]').value,size,row.querySelector('[data-line-color]')?.value), size, qty: num(row.querySelector('[data-line-qty]').value) };
 
         if (kind === 'receipt' || kind === 'dispatch') line.note = row.querySelector('[data-line-note]').value.trim();
         if (kind === 'receipt') line.plannedQty = row.querySelector('[data-line-planned]').value;
@@ -298,13 +299,14 @@
         const code = row.querySelector('[data-line-code]').value;
         const size = row.querySelector('[data-line-size]').value;
         const qty = num(row.querySelector('[data-line-qty]').value);
-        const price = kind === 'receipt' || kind === 'dispatch' ? 0 : kind === 'exchange' ? (product(code)?.price || 0) : num(invoiceUnitPrice(invoice,code,size));
+        const resolvedCode=Groups.resolve(M.data.products,code,size,row.querySelector('[data-line-color]')?.value);
+        const price = kind === 'receipt' || kind === 'dispatch' ? 0 : kind === 'exchange' ? (product(code)?.price || 0) : num(invoiceUnitPrice(invoice,resolvedCode,size));
         if (kind === 'dispatch') {
           const inStock = code && size ? available(code, size) : null;
           row.querySelector('[data-line-price-text]').textContent = inStock ?? '—';
           row.querySelector('[data-line-total]').textContent = inStock === null ? '—' : qty > inStock ? 'Vượt tồn' : inStock - qty;
         } else if (kind !== 'receipt') {
-          row.querySelector('[data-line-stock]').textContent = code && size ? 'Tồn: ' + available(code, size) + ' ' + unitFor(code) : '';
+          row.querySelector('[data-line-stock]').textContent = code && size ? 'Tồn: ' + available(resolvedCode, size) + ' ' + unitFor(code) : '';
           row.querySelector('[data-line-price-text]').textContent = code ? M.money(price) : '—';
           row.querySelector('[data-line-total]').textContent = code ? M.money(qty * price) : '—';
         }
@@ -322,15 +324,18 @@
     }
     function add(initial) {
       const original=invoice&&initial;
-      const p = original || products.find(row => row.code === (initial || {}).code);
-      const code = p ? p.code : '';
-      const options = original ? [initial.size||'Chưa phân size'] : code ? sizesFor(code, kind) : [];
+      const p = original || products.flatMap(g=>g.variants).find(row => row.code === (initial || {}).code);
+      const code = p ? (original ? p.code : products.find(g=>g.variants.some(v=>v.code===p.code))?.code || p.code) : '';
+      const selectedColor=p?.labelInfo?.color || product(p?.code)?.labelInfo?.color || Groups.colors(M.data.products,code)[0] || '';
+      const options = original ? [initial.size||'Chưa phân size'] : code ? sizesFor(code, kind, selectedColor) : [];
       const selectedSize = initial && initial.size ? initial.size : (kind === 'receipt' ? options[0] : options.find(size => available(code, size) > 0) || options[0]);
       const row = document.createElement('tr');
       row.dataset.lineRow = String(++sequence);
       const itemField = original ? '<strong class="op-line-content">' + E(code + ' · ' + productName(original)) + '</strong><input type="hidden" data-line-code value="' + E(code) + '">' :
         '<select class="op-product-select" required data-line-code aria-label="Sản phẩm">' +
         option('', products.length ? 'Chọn sản phẩm' : 'Chưa có sản phẩm', code) + products.map(productOption => option(productOption.code, productOptionLabel(productOption), code)).join('') + '</select>';
+      const colorField=original ? '<input type="hidden" data-line-color value="'+E(selectedColor)+'">' :
+        '<label class="op-color-choice"'+(code?'':' hidden')+'>Màu<select data-line-color aria-label="Màu sắc">'+Groups.colors(M.data.products,code).map(color=>option(color,color,selectedColor)).join('')+'</select></label>';
       const sizeField = original ? '<span class="op-line-content">' + E(selectedSize) + '</span><input type="hidden" data-line-size value="' + E(selectedSize) + '">' :
         '<select required data-line-size aria-label="Kích cỡ"' + (code ? '' : ' disabled') + '>' +
         (options.length ? options.map(size => option(size, size, selectedSize)).join('') : option('', 'Chọn kích cỡ', '')) + '</select>';
@@ -340,7 +345,7 @@
         quantityField + '<td><input data-line-note maxlength="350" aria-label="Ghi chú từng món"></td>' :
         quantityField + '<td class="op-line-price" data-line-price-text></td><td class="op-line-total" data-line-total></td>' +
         (kind === 'dispatch' ? '<td><input data-line-note maxlength="350" aria-label="Ghi chú từng món"></td>' : '');
-      row.innerHTML = '<td>' + itemField + (['sale','exchange'].includes(kind) ? '<small class="am-muted op-line-stock" data-line-stock></small>' : '') +
+      row.innerHTML = '<td>' + itemField + colorField + (['sale','exchange'].includes(kind) ? '<small class="am-muted op-line-stock" data-line-stock></small>' : '') +
         '</td><td>' + sizeField + '</td>' + valueFields + '<td><button type="button" class="am-btn ghost small op-line-remove" data-line-remove aria-label="Xóa dòng sản phẩm" title="Xóa dòng">×</button></td>';
       body.appendChild(row);
       if(original)row.dataset.originalLine=String(invoice.items.indexOf(original));
@@ -349,7 +354,7 @@
     }
     host.querySelector('[data-create-product]')?.addEventListener('click', () => {
       M.createReceiptProduct((code, codes) => {
-        products = activeProducts(kind);
+        products = Groups.groups(activeProducts(kind),false);
         const selects = [...body.querySelectorAll('[data-line-code]')];
         for (const select of selects) {
           for (const variantCode of codes || [code]) {
@@ -412,14 +417,18 @@
       if (changed) changed();
     });
     body.addEventListener('change', event => {
-      if (event.target.matches('[data-line-code]')) {
-        const row = event.target.closest('[data-line-row]');
-        const code = event.target.value;
-        const options = code ? sizesFor(code, kind) : [];
-        const selected = kind === 'receipt' ? options[0] : options.find(size => available(code, size) > 0) || options[0];
-        row.querySelector('[data-line-size]').innerHTML = options.length ? options.map(size => option(size, size, selected)).join('') : option('', 'Chọn kích cỡ', '');
-        row.querySelector('[data-line-size]').disabled = !code;
-
+      if (event.target.matches('[data-line-code], [data-line-color]')) {
+        const row=event.target.closest('[data-line-row]'),code=row.querySelector('[data-line-code]').value;
+        const colorSelect=row.querySelector('[data-line-color]');
+        if(event.target.matches('[data-line-code]')){
+          const colors=Groups.colors(M.data.products,code);
+          colorSelect.innerHTML=colors.map(c=>option(c,c,colors[0])).join('');
+          colorSelect.closest('label').hidden=!code;
+        }
+        const color=colorSelect.value,options=code?sizesFor(code,kind,color):[];
+        const selected=options.find(size=>available(Groups.resolve(M.data.products,code,size,color),size)>0)||options[0];
+        row.querySelector('[data-line-size]').innerHTML=options.length?options.map(size=>option(size,size,selected)).join(''):option('','Chọn kích cỡ','');
+        row.querySelector('[data-line-size]').disabled=!code;
       }
       update();
       if (changed) changed();

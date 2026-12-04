@@ -353,6 +353,20 @@ button:disabled {opacity:.58;cursor:wait}body[data-page=login] .fab {display:non
         th,td { padding:.65rem .75rem; border-bottom:1px solid #e9eef6; }
         @media (max-width:600px) { .movement:not(.sale-line) { grid-template-columns:1fr 1fr; } #search { min-width:0; } }
     </style>
+    <style>
+    #manager-app .am-main .am-overview-cards{grid-template-columns:repeat(3,minmax(0,1fr))}
+    @media(max-width:1000px){#manager-app .am-main .am-overview-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+    @media(max-width:600px){#manager-app .am-main .am-overview-cards{grid-template-columns:1fr}}
+    .atino-color-menu{position:relative;min-width:180px;font-size:14px}
+    .atino-color-menu summary{list-style:none;cursor:pointer;border:1px solid #cdd9e7;background:white;color:#203650;border-radius:8px;padding:7px 12px}
+    .atino-color-menu summary:after{content:'▾';float:right;margin-left:24px;color:#61758f}
+    .atino-color-options{position:absolute;top:calc(100% + 5px);left:0;min-width:100%;background:white;border:1px solid #cfdbeb;box-shadow:0 6px 22px #152b4a22;border-radius:10px;z-index:100;padding:5px}
+    .atino-color-options button{display:block;width:100%;padding:9px 12px;text-align:left;white-space:nowrap;border-radius:6px;background:white;color:#203650;font-size:14px}
+    .atino-color-options button:hover,.atino-color-options button[aria-pressed=true]{background:#edf4ff;color:#1555bd}
+    .op-color-choice,.ae-color-choice{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:13px;color:#526780}
+    .op-color-choice[hidden],.ae-color-choice[hidden]{display:none}
+    .op-color-choice select,.ae-color-choice select{width:180px!important;max-width:100%;min-height:36px!important;padding:6px 10px!important;font-size:14px!important;margin:0!important}
+    </style>
     <link rel="stylesheet" href="assets/account.css?v=atino-21">
     <link rel="stylesheet" href="assets/manager.css?v=v25-dieu-chinh-ca">
     <script src="assets/money-input.js?v=v27-tien-hoa-don"></script>
@@ -611,6 +625,8 @@ button:disabled {opacity:.58;cursor:wait}body[data-page=login] .fab {display:non
         <div id="label-sheet" class="label-sheet"></div>
     </dialog>
     <section id="invoice-paper" aria-hidden="true"></section>
+    <script src="assets/product-groups.js?v=v28-size"></script>
+    <script src="assets/provinces.js?v=v28-size"></script>
     <script src="assets/catalog.js?v=v25-don-vi-tinh"></script>
     <script src="assets/product-labels.js?v=dd9885ef42a0"></script>
     <script src="assets/images.js?v=712c626777ee"></script>
@@ -2799,10 +2815,10 @@ function createLine() {
     const sale = movementType === 'sale';
     line.className = 'movement rounded-xl bg-slate-50 border border-slate-200 p-3';
     line.classList.toggle('sale-line', sale);
-    const options = selectableProducts().map(product =>
-        `<option value="${escapeHtml(product.code)}">${escapeHtml(product.code)} · ${escapeHtml(product.name)}${product.active===false?' · Ngừng bán':''}</option>`).join('');
+    const options = window.AtinoProductGroups.groups(selectableProducts(),false).map(product =>
+        `<option value="${escapeHtml(product.code)}">${escapeHtml(product.modelCode||product.code)} · ${escapeHtml(product.name)}${product.active===false?' · Ngừng bán':''}</option>`).join('');
     line.innerHTML = `
-        <label>Sản phẩm<select name="item" class="field" required><option value="">Chọn sản phẩm</option>${options}</select></label>
+        <label>Sản phẩm<select name="item" class="field" required><option value="">Chọn sản phẩm</option>${options}</select><span class="ae-color-choice" hidden>Màu<select name="color" class="field" aria-label="Màu sắc"></select></span></label>
         <label>Size<select name="size" class="field" required ${sale ? 'disabled' : ''}><option value="">Chọn size</option></select></label>
         <label>${movementType === 'receipt' ? 'Thực nhận' : 'Số lượng'}<input name="qty" class="field" required type="number" inputmode="numeric" min="${movementType === 'receipt' ? 0 : 1}" max="${quantityLimit}" step="1"></label>
         ${movementType === 'receipt' ? '<label>Theo chứng từ<input name="plannedQty" class="field" type="number" min="1" max="100000" step="1" placeholder="Nếu khác thực nhận"></label>' : ''}
@@ -2846,23 +2862,21 @@ function fillSizes(line) {
     selection.replaceChildren(new Option('Chọn size', ''));
     if (movementType === 'sale') selection.disabled = !code;
     if (!code) return;
-    if (movementType === 'receipt') {
-        const product=selectableProducts().find(p=>p.code===code);
-        for (const size of productSizes(product)) selection.add(new Option(size, size));
-        return;
-    }
-    const variants = inventory(state).get(code);
-    if (!variants) return;
-    for (const [size, row] of variants) {
-        if (size === legacySize && movementType !== 'sale') continue;
-        if (row.total > 0) selection.add(new Option(size + ' · Còn ' + row.total, size));
+    const colors=line.querySelector('[name=color]');
+    if(colors.dataset.model!==code){colors.replaceChildren(...window.AtinoProductGroups.colors(state.products,code).map(c=>new Option(c)));colors.dataset.model=code;}
+    colors.parentElement.hidden=!code;
+    for (const size of window.AtinoProductGroups.sizes(state.products,code,colors.value)) {
+        const actual=window.AtinoProductGroups.resolve(state.products,code,size,colors.value);
+        const count=inventory(state).get(actual)?.get(size)?.total||0;
+        selection.add(new Option(movementType==='receipt'?size:size+' · Còn '+count,size));
     }
 }
 
+transactionLines.addEventListener('change',event=>{if(event.target.name==='color'){fillSizes(event.target.closest('.movement'));updateTotal();}});
 function fillReceiptPrice() {}
 function receiptLines() {
     return [...transactionLines.children].map(line => ({
-        code:line.querySelector('[name=item]').value,
+        code:window.AtinoProductGroups.resolve(state.products,line.querySelector('[name=item]').value,line.querySelector('[name=size]').value,line.querySelector('[name=color]').value),
         size:line.querySelector('[name=size]').value,
         qty:line.querySelector('[name=qty]').valueAsNumber,
         plannedQty:line.querySelector('[name=plannedQty]').value,
@@ -3053,7 +3067,7 @@ transactionForm.addEventListener('submit', async event => {
         return;
     }
     const lines = [...transactionLines.children].map(line => ({
-        code:line.querySelector('[name=item]').value, size:line.querySelector('[name=size]').value, qty:line.querySelector('[name=qty]').valueAsNumber,
+        code:window.AtinoProductGroups.resolve(state.products,line.querySelector('[name=item]').value,line.querySelector('[name=size]').value,line.querySelector('[name=color]').value), size:line.querySelector('[name=size]').value, qty:line.querySelector('[name=qty]').valueAsNumber,
         unitPrice:line.querySelector('[name=unitPrice]') ? AtinoMoney.read(line.querySelector('[name=unitPrice]')) : undefined,
         ...(type === 'transfer' ? {note:line.querySelector('[name=lineNote]').value.trim()} : {})
     }));
@@ -3251,15 +3265,16 @@ labelsDialog.addEventListener('close', () => document.body.classList.remove('pri
 <script src="assets/workbook.js?v=c6acd7ff5430"></script>
 <script src="assets/report-export.js?v=atino-25"></script>
 <script src="assets/documents.js?v=v26-nguoi-thuc-hien"></script>
-    <script src="assets/manager-shell.js?v=v25-don-vi-tinh"></script>
-<script src="assets/manager-people.js?v=v26-tinh-thanh"></script>
+    <script src="assets/manager-shell.js?v=v28-size"></script>
+<script src="assets/manager-people.js?v=v28-size"></script>
 <script src="assets/customers.js?v=v26-chon-khach"></script>
-<script src="assets/manager-operations.js?v=v27-tien-hoa-don"></script>
+<script src="assets/manager-operations.js?v=v28-size"></script>
 <script src="assets/manager-promotions.js?v=v25-menu-khuyen-mai"></script>
 <script src="assets/integration.js?v=v26-khach-hang"></script>
-<script src="assets/account-ui.js?v=v25-ho-so-sql"></script>
-<script src="assets/employee-tasks.js?v=v27-tien-hoa-don"></script>
-<script src="assets/employee-shell.js?v=v26-bon-nghiep-vu"></script>
+<script src="assets/account-ui.js?v=v28-size"></script>
+<script src="assets/employee-tasks.js?v=v28-size"></script>
+<script src="assets/color-picker.js?v=v28-size"></script>
+<script src="assets/employee-shell.js?v=v28-size"></script>
 <script>startWorkspace();</script>
 <script type="text/plain" id="third-party-licenses">qr-code-license.txt
 QRCode for JavaScript

@@ -32,3 +32,7 @@ GPT Site đang phát hành phiên bản 26 và chuyển tiếp đến API SQL qu
 Ô tiền giữ số đang nhập và định dạng hàng nghìn khi rời ô. Màn đổi hàng của quản lý và nhân viên có nút xem hóa đơn gốc và hiển thị đơn giá thực trả của hàng đem đổi.
 
 Tệp cấu hình bí mật, mật khẩu thật, khóa truy cập, thư viện cài trên máy và bản sao lưu cơ sở dữ liệu được giữ tại máy chạy.
+
+## Ban cap nhat da duyet 04/12/2026
+10 mau x 2 mau sac x 6 size = 120 bien the; ton hien tai 200 chiec. Du lieu mau co 6 hoa don ban cu, 2 phieu doi, so nhap va ton duoc doi chieu tung bien the. Chon mau -> mau sac trong cung cot -> size. Ma phieu doi hien thi PDH00001, khoa giao dich goc giu de chong luu trung. Ho so tai khoan dung danh sach 34 tinh thanh. Cap_nhat_so_phieu_doi.sql bo sung so phieu va cap so cho phieu cu. reset_samples.py live la thao tac thay du lieu mau, chi chay khi duoc chap thuan va luon sao luu truoc. Khong chay neu can giu lich su giao dich thuc.
+

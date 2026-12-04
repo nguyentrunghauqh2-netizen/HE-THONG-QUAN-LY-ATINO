@@ -147,6 +147,7 @@ def snapshot(conn):
     exchange_items = defaultdict(list)
     for line in rows(conn, EXCHANGE_LINES):
         exchange_items[line["mapdh"]].append(line)
+    exchange_numbers={r["mapdh"]: "PDH"+str(r["sophieudoi"]).zfill(5) for r in rows(conn,"SELECT MAPDH,SOPHIEUDOI FROM dbo.PHIEU_DOI_HANG")}
     documents = []
     for row in rows(conn, "SELECT * FROM dbo.VW_QUAN_LY ORDER BY THOIGIAN DESC"):
         if row["trangthai"] != "HOAN_TAT":
@@ -176,7 +177,7 @@ def snapshot(conn):
             value = line["cu_paid"] if line["cu_model"] == line["moi_model"] else line["moi_price"]
             replacements.append(item(line["mactsp_moi"], line["moi_name"], line["moi_size"], qty, value))
         gross = sum(line["lineTotal"] for line in replacements)
-        documents.append({**common, "id": row["mapdh"], "type": "exchange",
+        documents.append({**common, "id": exchange_numbers[row["mapdh"]], "legacyId": row["mapdh"], "type": "exchange",
                           "exchangeOf": invoice_numbers[row["mahd"]], "items": replacements, "returnedItems": returned,
                           "reason": row["lydodoi"], "condition": "resellable", "gross": gross,
                           "credit": sum(line["paidTotal"] for line in returned),
@@ -526,7 +527,7 @@ def trade(data, kind):
             check_database(conn)
             document_id, existing = document_request(conn, data, kind)
             if existing:
-                public_id = sale_number(conn, existing["id"]) if sale else existing["id"]
+                public_id = sale_number(conn, existing["id"]) if sale else exchange_number(conn, existing["id"])
                 ctl.execute("COMMIT TRANSACTION")
                 return {"id": public_id, total_key: existing["tongtien"], "replayed": True}
             quote, lines = (sales_quote if sale else exchanges_quote)(conn, data)
@@ -561,7 +562,7 @@ def trade(data, kind):
                 actual = result["tongtienbu"]
             if actual != total or result["machungtu"] != document_id:
                 raise ValueError("SQL Server trả kết quả khác phiếu dự tính. Vui lòng kiểm tra lại.")
-            public_id = sale_number(conn, document_id) if sale else document_id
+            public_id = sale_number(conn, document_id) if sale else exchange_number(conn, document_id)
             ctl.execute("COMMIT TRANSACTION")
             return {"id": public_id, total_key: total, "replayed": False}
         except Exception:
@@ -865,6 +866,11 @@ def sale_key(conn, number):
     if not found:
         raise ValueError("Không tìm thấy hóa đơn.")
     return found[0]["mahd"]
+
+
+def exchange_number(conn, code):
+    number=rows(conn,"SELECT SOPHIEUDOI FROM dbo.PHIEU_DOI_HANG WHERE MAPDH=?",code)[0]["sophieudoi"]
+    return "PDH"+str(number).zfill(5)
 
 
 def sale_number(conn, code):

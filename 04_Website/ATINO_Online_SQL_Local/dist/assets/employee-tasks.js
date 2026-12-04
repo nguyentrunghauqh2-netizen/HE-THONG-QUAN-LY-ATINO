@@ -93,15 +93,20 @@
       const row = document.createElement('div');
       row.className='ae-task-line';
       row.innerHTML='<label>Mẫu và màu<select class="field" data-product required><option value="">Chọn sản phẩm</option>' +
-        data.products.map(product => '<option value="' + e(product.code) + '">' +
-          e([product.code,product.name,product.labelInfo?.color].filter(Boolean).join(' · ')) + '</option>').join('') +
-        '</select></label><label>Size<select class="field" data-size required></select></label>' +
+        window.AtinoProductGroups.groups(data.products,false).map(product => '<option value="' + e(product.code) + '">' +
+          e([product.modelCode||product.code,product.name].filter(Boolean).join(' · ')) + '</option>').join('') +
+        '</select><span class="ae-color-choice" hidden>Màu<select class="field" data-color aria-label="Màu sắc"></select></span></label><label>Size<select class="field" data-size required></select></label>' +
         '<label>Số lượng<input class="field" data-qty type="number" required min="1" max="100000" step="1" value="1"></label>' +
         '<button type="button" class="ae-btn secondary" data-remove>Xóa dòng</button>';
+      const colorSelect=row.querySelector('[data-color]');
+      function fillSizes(){const code=row.querySelector('[data-product]').value;row.querySelector('[data-size]').replaceChildren(...window.AtinoProductGroups.sizes(data.products,code,colorSelect.value).map(size=>new Option(size)));}
       row.querySelector('[data-product]').onchange = event => {
-        const product = data.products.find(item => item.code===event.target.value);
-        row.querySelector('[data-size]').replaceChildren(...(product?ERP.sizesFor(product):[]).map(size=>new Option(size)));
+        const colors=window.AtinoProductGroups.colors(data.products,event.target.value);
+        colorSelect.replaceChildren(...colors.map(color=>new Option(color)));
+        colorSelect.parentElement.hidden=!event.target.value;
+        fillSizes();
       };
+      colorSelect.onchange=fillSizes;
       row.querySelector('[data-remove]').onclick = () => {if (targets.children.length > 1) {row.remove();invalidate();}};
       targets.append(row);
       invalidate();
@@ -125,7 +130,7 @@
         const draft={invoiceId:invoice.id,condition:'resellable',
           items:[...form.querySelectorAll('[data-return]')].filter(input=>input.valueAsNumber>0).map(input=>{
             const item=available[Number(input.dataset.return)];return {code:item.code,size:item.size,qty:input.valueAsNumber};
-          }),replacements:[...targets.children].map(row=>({code:row.querySelector('[data-product]').value,
+          }),replacements:[...targets.children].map(row=>({code:window.AtinoProductGroups.resolve(data.products,row.querySelector('[data-product]').value,row.querySelector('[data-size]').value,row.querySelector('[data-color]').value),
             size:row.querySelector('[data-size]').value,qty:row.querySelector('[data-qty]').valueAsNumber})),
           reason:form.elements.reason.value,otherReason:form.elements.otherReason.value,
           shiftSlot:form.elements.shiftSlot?.value || '',method:form.elements.method.value};

@@ -336,8 +336,8 @@ function renderAttention(issues) {
  const lowCount=issues.warnings.length-emptyCount-missingCount;
  const breakdown=[emptyCount+' hết hàng',missingCount+' thiếu size',lowCount+' sắp hết'].join(' · ');
  const entries=[
-  ['warnings','Cảnh báo tồn kho',issues.warnings.length,'mặt hàng','inventory','amber'],
-  ['aging','Hàng lâu chưa bán',issues.aging.length,'mặt hàng','clock','pink']
+  ['warnings','Cảnh báo tồn kho',issues.warnings.length,'biến thể màu / size','inventory','amber'],
+  ['aging','Hàng lâu chưa bán',issues.aging.length,'biến thể màu / size','clock','pink']
  ];
  return `<section class="am-panel am-task-panel">
   <div class="am-panel-head"><h2>Việc cần chú ý</h2><span class="am-panel-icon">${M.icon('alert')}</span></div>
@@ -483,8 +483,10 @@ M.register('overview',{
    <div class="am-stat-grid am-overview-cards">
     ${overviewCard('Doanh thu thực thu',M.money(s.revenue),'wallet','revenue','Gồm tiền bán và tiền bù đổi',true)}
     ${overviewCard('Hóa đơn bán',number.format(s.orderCount),'sales','orders','Đã thanh toán')}
+    ${overviewCard('Phiếu đổi hàng',number.format(s.transactions.filter(d=>d.type==='exchange').length),'returns','exchange','Đã xử lý')}
     ${overviewCard('Sản phẩm đã bán',number.format(s.unitsSold),'shopping','sold','Theo hóa đơn gốc')}
-    ${overviewCard('Tồn kho',number.format(stock),'inventory','stock','Tại chi nhánh')}
+    ${overviewCard('Tổng số mẫu',number.format(modelGroups().length),'inventory','models','Mỗi mẫu tính một lần')}
+    ${overviewCard('Tổng số lượng',number.format(stock),'inventory','stock','Cộng tất cả kích cỡ')}
    </div>
    <div class="am-dashboard-main">
     <section class="am-panel am-revenue-panel">
@@ -503,7 +505,7 @@ M.register('overview',{
  bind(root){
   root.querySelectorAll('[data-overview-view]').forEach(button=>button.addEventListener('click',()=>{
    const key=button.dataset.overviewView;
-   if(key==='stock') showStoreQuantities();
+   if(key==='stock'||key==='models') showStoreQuantities();
    else showOverviewTransactions(key);
   }));
   root.querySelectorAll('[data-stock-issue]').forEach(button=>button.addEventListener('click',()=>showStockIssue(button.dataset.stockIssue)));
@@ -536,14 +538,19 @@ const emptyStock = {total:0,sizes:[]};
 function productStock(product){return M.data.stock.byProduct.get(product.code) ?? emptyStock;}
 function productQuantity(product){return productStock(product).total;}
 function sizeNeedsReplenishment(product){
- return ERP.lowStockSizes(M.data, product, productStock(product));
+ return ERP.lowStockSizes(M.data, product, product.variants ? modelStock(product) : productStock(product));
+}
+function modelGroups(){return window.AtinoProductGroups.groups(M.data.products,false);}
+function modelStock(product){
+ const variants=M.data.products.filter(p=>(p.modelCode||p.code)===(product.modelCode||product.code));
+ return {total:variants.reduce((t,p)=>t+productQuantity(p),0),sizes:variants.flatMap(p=>productStock(p).sizes.map(row=>({...row,code:p.code,color:p.labelInfo?.color||''}))).sort((a,b)=>['S','M','L','XL','2XL','3XL'].indexOf(a.size)-['S','M','L','XL','2XL','3XL'].indexOf(b.size))};
 }
 function filteredProducts(){
  const {search,category}=inventoryFilters;
- return M.data.products.filter(product=>(!category || product.category===category) && Search.match([product.name,product.code,product.category],search));
+ return modelGroups().filter(product=>(!category || product.category===category) && Search.match([product.name,product.code,product.category],search));
 }
 function goodsProductLink(product){
- return `<button type="button" class="am-product-link" data-product-view="${e(product.code)}" aria-haspopup="dialog">${productArt(product)}<span><strong>${e(product.name)}</strong><small>${e(product.code)}</small></span></button>`;
+ return `<button type="button" class="am-product-link" data-product-view="${e(product.code)}" aria-haspopup="dialog">${productArt(product)}<span><strong>${e(product.name)}</strong><small>${e(product.modelCode||product.code)}</small></span></button>`;
 }
 function monthlySalesBadge(qty){
  if(qty>30) return M.badge('Bán chạy','green');
@@ -555,34 +562,36 @@ function inventoryRows(){
  if(!products.length) return M.empty('Không tìm thấy sản phẩm');
  const sold=ERP.monthlyUnitsSold(M.data.movements);
  const rows=products.map(product=>{
-  const qty=sold.get(product.code)||0;
+  const qty=product.variants.reduce((t,p)=>t+(sold.get(p.code)||0),0);
   return `<tr><td>${goodsProductLink(product)}</td><td>${e(product.category)}</td>
-   <td class="am-right am-stock-qty"><strong>${number.format(productQuantity(product))}</strong></td>
+   <td class="am-right am-stock-qty"><strong>${number.format(modelStock(product).total)}</strong></td>
    <td class="am-right am-nowrap">${sellingPriceHtml(product)}</td>
    <td>${monthlySalesBadge(qty)}<small class="am-sales-quantity">Đã bán ${number.format(qty)} ${e(productUnit(product))}</small></td></tr>`;
  });
  return `<table class="am-table am-inventory-table"><thead><tr><th>Sản phẩm</th><th>Danh mục</th><th class="am-right">Tồn kho</th><th class="am-right">Giá bán</th><th>Sức bán tháng này</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
 }
 function inventoryFigures(){
- const products=M.data.products;
+ const products=modelGroups();
  const lowSizes=[], empty=[];
  for(const product of products){
   if(product.active===false) continue;
-  if(productQuantity(product)<=0) empty.push(product);
+  if(modelStock(product).total<=0) empty.push(product);
   else for(const size of sizeNeedsReplenishment(product)) lowSizes.push({product,size});
  }
  lowSizes.sort((a,b)=>a.size.total-b.size.total || a.product.code.localeCompare(b.product.code));
  return {products,lowSizes,empty};
 }
 function showStoreQuantities(){
- const products=M.data.products.filter(product=>productQuantity(product)!==0);
- const rows=products.map(product=>`<tr><td><button type="button" class="am-text-btn am-quantity-link" data-quantity-code="${e(product.code)}" aria-haspopup="dialog">${e(product.name)}</button></td><td>${number.format(productQuantity(product))}</td></tr>`);
+ const products=modelGroups();
+ const rows=products.map(product=>`<tr><td><button type="button" class="am-text-btn am-quantity-link" data-quantity-code="${e(product.code)}" aria-haspopup="dialog">${e(product.name)}</button></td><td>${number.format(modelStock(product).total)}</td></tr>`);
  M.dialog({title:'Số lượng trong cửa hàng',body:'<div class="am-quantity-list">'+overviewTable(['Tên sản phẩm','Tổng số lượng'],rows,'Cửa hàng chưa có hàng')+'</div>',onOpen(form){
   form.querySelectorAll('[data-quantity-code]').forEach(button=>button.addEventListener('click',()=>{
    const product=products.find(row=>row.code===button.dataset.quantityCode);
-   const stock=productStock(product);
-   const sizes=stock.sizes.map(size=>`<tr><td>${e(size.size)}</td><td>${number.format(size.total)}</td></tr>`);
-   M.dialog({title:product.name,body:`<div class="am-quantity-detail"><div class="am-quantity-summary"><span>${e(product.code)}</span><strong>Tổng số lượng&nbsp; ${number.format(stock.total)}</strong></div>${overviewTable(['Kích cỡ','Số lượng'],sizes,'Chưa có kích cỡ')}</div>`});
+   const stock=modelStock(product);
+   const colors=[...new Set(stock.sizes.map(row=>row.color))];
+   const sizeNames=[...new Set(stock.sizes.map(row=>row.size))];
+   const sizes=sizeNames.map(size=>{const quantities=colors.map(color=>stock.sizes.filter(r=>r.size===size&&r.color===color).reduce((t,r)=>t+r.total,0));return `<tr><td>${e(size)}</td>${quantities.map(q=>`<td>${number.format(q)}</td>`).join('')}<td><strong>${number.format(quantities.reduce((t,q)=>t+q,0))}</strong></td></tr>`;});
+   M.dialog({title:product.name,body:`<div class="am-quantity-detail"><div class="am-quantity-summary"><span>${e(product.modelCode||product.code)}</span><strong>Tổng số lượng&nbsp; ${number.format(stock.total)}</strong></div>${overviewTable(['Kích cỡ',...colors,'Tổng'],sizes,'Chưa có kích cỡ')}</div>`});
   }));
  }});
 }
@@ -593,7 +602,7 @@ function showInventoryFigure(key,figures){
  if(key==='low-sizes'){
   title='Kích cỡ cần bổ sung';
   headers=['Sản phẩm','Kích cỡ','Số lượng còn','Tình trạng kích cỡ'];
-  rows=lowSizes.map(({product,size})=>`<tr><td>${goodsProductLink(product)}</td><td>${e(size.size)}</td><td>${number.format(size.total)}</td>
+  rows=lowSizes.map(({product,size})=>`<tr><td>${goodsProductLink(product)}</td><td>${e(size.size)}${size.color?" · "+e(size.color):""}</td><td>${number.format(size.total)}</td>
    <td>${size.total<=0?M.badge('Hết size','red'):M.badge('Sắp hết size','amber')}</td></tr>`);
   emptyMessage='Chưa có kích cỡ cần bổ sung';
  }else{
@@ -601,7 +610,7 @@ function showInventoryFigure(key,figures){
   title=soldOut?'Sản phẩm hết hàng':'Sản phẩm';
   headers=['Sản phẩm','Danh mục','Số lượng trong cửa hàng'];
   rows=(soldOut?empty:products).map(product=>`<tr><td>${goodsProductLink(product)}</td>
-   <td>${e(product.category)}</td><td>${number.format(productQuantity(product))}</td></tr>`);
+   <td>${e(product.category)}</td><td>${number.format(modelStock(product).total)}</td></tr>`);
   emptyMessage=soldOut?'Không có sản phẩm hết hàng':'Chưa có sản phẩm';
  }
  M.dialog({title,wide:true,body:overviewTable(headers,rows,emptyMessage),onOpen:bindInventoryRows});
@@ -612,7 +621,7 @@ function bindInventoryRows(root){
 function updateInventoryRows(root){
  const results=root.querySelector('#am-inventory-results');
  results.innerHTML=inventoryRows();
- root.querySelector('#am-inventory-count').textContent=number.format(filteredProducts().length)+' sản phẩm';
+ root.querySelector('#am-inventory-count').textContent=number.format(filteredProducts().length)+' mẫu sản phẩm';
  bindInventoryRows(results);
 }
 function editProduct(code,onCreated){
@@ -720,20 +729,21 @@ function sellingPriceHtml(product){
 function showProduct(code){
  const product=M.data.products.find(row=>row.code===code);
  if(!product) return;
- const stock=productStock(product), unit=productUnit(product);
- const sold=ERP.monthlyUnitsSold(M.data.movements).get(code)||0;
+ const stock=modelStock(product), unit=productUnit(product);
+ const salesByCode=ERP.monthlyUnitsSold(M.data.movements);
+ const sold=stock.sizes.reduce((sum,row)=>sum+(salesByCode.get(row.code)||0),0);
  const docs=M.data.movements.filter(doc=>
-  (doc.items||[]).some(item=>item.code===code) || (doc.returnedItems||[]).some(item=>item.code===code)
+  (doc.items||[]).some(item=>stock.sizes.some(v=>v.code===item.code)) || (doc.returnedItems||[]).some(item=>stock.sizes.some(v=>v.code===item.code))
  ).sort((a,b)=>n(b.when)-n(a.when));
  const variants=stock.sizes.filter(row=>row.size!=='Chưa phân size'||row.total);
- const declared = new Set(ERP.sizesFor(product));
+ const declared = new Set(stock.sizes.map(row=>row.size));
  const lowSizes = new Set(sizeNeedsReplenishment(product).map(row=>row.size));
  const variantRows=variants.map(row=>{
   const hasSize=row.size!=='Chưa phân size';
   const low=lowSizes.has(row.size);
   const [label,tone]=hasSize&&!declared.has(row.size)?['Ngừng nhập','neutral']:row.total<=0?['Hết hàng','red']:low?['Sắp hết','amber']:['Còn hàng','green'];
-  return `<tr><td>${e(row.size)}</td><td class="am-right">${number.format(row.total)}</td><td>${M.badge(label,tone)}</td>
-   <td class="am-right">${hasSize?`<button type="button" class="am-btn ghost small" data-label-code="${e(code)}" data-label-size="${e(row.size)}" aria-label="In tem QR cỡ ${e(row.size)}">In tem QR</button>`:''}</td></tr>`;
+  return `<tr><td>${e(row.size)}<small class="am-muted">${e(row.color)}</small></td><td class="am-right">${number.format(row.total)}</td><td>${M.badge(label,tone)}</td>
+   <td class="am-right">${hasSize?`<button type="button" class="am-btn ghost small" data-label-code="${e(row.code)}" data-label-size="${e(row.size)}" aria-label="In tem QR cỡ ${e(row.size)}">In tem QR</button>`:''}</td></tr>`;
  });
  const dialog=M.dialog({title:product.name,wide:true,body:`<div class="am-product-detail-head">
   ${productArt(product,true)}<div><strong>${e(code)}</strong><p>${e(product.category)} · ${sellingPriceHtml(product)}</p></div>
@@ -770,12 +780,12 @@ M.register('inventory',{
  const total=M.data.stock.total;
  const cats=[...new Set(M.data.products.map(row=>row.category))];
  return `<div class="am-stat-grid am-inventory-stats">
-  ${overviewCard('Sản phẩm',number.format(figures.products.length),'inventory','models','Xem tất cả sản phẩm')}
-  ${overviewCard('Tồn kho',number.format(total),'stock','available','Theo sản phẩm')}
+  ${overviewCard('Tổng số mẫu',number.format(figures.products.length),'inventory','models','Xem tất cả sản phẩm')}
+  ${overviewCard('Tổng số lượng',number.format(total),'stock','available','Theo sản phẩm')}
   ${overviewCard('Kích cỡ cần bổ sung',number.format(figures.lowSizes.length),'alert','low-sizes','Còn ít hoặc đã hết')}
   ${overviewCard('Sản phẩm hết hàng',number.format(figures.empty.length),'inventory','sold-out','Hết mọi kích cỡ')}</div>
   <section class="am-panel"><div class="am-panel-head">
-   <div class="am-list-title"><h2>Danh mục</h2><span id="am-inventory-count" class="am-muted" role="status">${number.format(filteredProducts().length)} sản phẩm</span></div>
+   <div class="am-list-title"><h2>Danh mục</h2><span id="am-inventory-count" class="am-muted" role="status">${number.format(filteredProducts().length)} mẫu sản phẩm</span></div>
    <div class="am-actions"><button type="button" class="am-btn secondary" id="am-stock-export">Xuất Excel</button>
     <button type="button" class="am-btn" data-inventory-add>${M.icon('plus')} Thêm sản phẩm</button></div>
   </div>
@@ -791,7 +801,7 @@ M.register('inventory',{
  root.querySelector('#am-stock-category').addEventListener('change',event=>{inventoryFilters.category=event.target.value;updateInventoryRows(root);});
  root.querySelector('[data-inventory-add]').addEventListener('click',()=>editProduct());
  root.querySelector('#am-stock-export').addEventListener('click',event=>{
-  const sheets=Reports.inventorySheets(M.data,filteredProducts());
+  const sheets=Reports.inventorySheets(M.data,filteredProducts().flatMap(p=>p.variants));
   M.downloadWorkbook('Atino-hang-hoa-'+M.today()+'.xlsx',sheets,event.currentTarget);
  });
  bindInventoryRows(root);

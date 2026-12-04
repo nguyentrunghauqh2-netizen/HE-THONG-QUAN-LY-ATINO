@@ -19,15 +19,7 @@
   const field = (label,name,value='',attrs='',type='text') => `<label class="am-field">${esc(label)}<input name="${esc(name)}" type="${type}" value="${esc(value)}" ${attrs}></label>`;
   const selectField = (label,name,options,value,attrs='') => `<label class="am-field">${esc(label)}<select name="${esc(name)}" ${attrs}>${options.map(([v,t])=>`<option value="${esc(v)}"${selected(value,v)}>${esc(t)}</option>`).join('')}</select></label>`;
   // Provincial units in Decision 19/2025/QD-TTg, effective 1 July 2025.
-  const provinces = [
-    'An Giang', 'Bắc Ninh', 'Cà Mau', 'Cao Bằng', 'Đắk Lắk', 'Điện Biên',
-    'Đồng Nai', 'Đồng Tháp', 'Gia Lai', 'Hà Tĩnh', 'Hưng Yên', 'Khánh Hòa',
-    'Lai Châu', 'Lâm Đồng', 'Lạng Sơn', 'Lào Cai', 'Nghệ An', 'Ninh Bình',
-    'Phú Thọ', 'Quảng Ngãi', 'Quảng Ninh', 'Quảng Trị', 'Sơn La', 'Tây Ninh',
-    'Thái Nguyên', 'Thanh Hóa', 'Tuyên Quang', 'Vĩnh Long',
-    'Thành phố Cần Thơ', 'Thành phố Đà Nẵng', 'Thành phố Hà Nội',
-    'Thành phố Hải Phòng', 'Thành phố Hồ Chí Minh', 'Thành phố Huế'
-  ].sort((a,b)=>a.localeCompare(b,'vi'));
+  const provinces = window.AtinoProvinces;
   function addressField(value = '') {
     const options = [['','Chọn tỉnh / thành phố'], ...provinces.map(name=>[name,name])];
     if (value && !provinces.includes(value)) options.splice(1,0,[value,'Địa chỉ đã lưu · '+value]);
