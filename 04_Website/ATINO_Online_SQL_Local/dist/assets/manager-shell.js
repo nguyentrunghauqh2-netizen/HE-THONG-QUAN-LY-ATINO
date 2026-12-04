@@ -626,6 +626,9 @@ function updateInventoryRows(root){
 }
 function editProduct(code,onCreated){
  const product=M.data.products.find(row=>row.code===code)||{};
+ let selectedCode=code;
+ const modelVariants=M.data.products.filter(row=>(row.modelCode||row.code)===(product.modelCode||product.code));
+ const editColors=[...new Set(modelVariants.map(row=>row.labelInfo?.color).filter(Boolean))];
  const models=[...new Map(M.data.products.map(row=>[row.modelCode,row])).values()];
  const sizes=['S','M','L','XL','2XL','3XL'];
  const clothing=category=>/^(?:ao|quan|bo|vay|dam)\b/.test(category.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replaceAll('đ','d'));
@@ -646,11 +649,11 @@ function editProduct(code,onCreated){
  const field=(label,name,value,limit,list='')=>'<label class="am-field">'+label+'<input name="'+name+
    '" value="'+e(value)+'" maxlength="'+limit+'"'+(list?' list="'+list+'"':'')+' required></label>';
  const chooseModel=code?'<p class="am-muted am-span-2">Mẫu '+e(product.modelCode)+' · Biến thể '+e(code)+
-   '. Tên, danh mục, giá và đơn vị tính dùng chung cho các biến thể của mẫu.</p>':
+   '. Tên, danh mục, giá và đơn vị tính dùng chung cho các màu và kích cỡ của mẫu.</p>':
    '<label class="am-field am-span-2">Mẫu sản phẩm<select name="modelCode"><option value="">Tạo mẫu mới</option>'+
    models.map(row=>'<option value="'+e(row.modelCode)+'">'+e(row.name)+' · '+e(row.modelCode)+'</option>').join('')+'</select></label>';
  M.dialog({
-   title:code?'Chỉnh sửa sản phẩm · '+code:'Thêm sản phẩm',
+   title:code?'Chỉnh sửa sản phẩm · '+product.modelCode:'Thêm sản phẩm',
    wide:true,
    body:'<div class="am-form-grid">'+chooseModel+
      '<div class="am-form-grid am-span-2" data-model-fields>'+
@@ -662,11 +665,24 @@ function editProduct(code,onCreated){
      '<label class="am-field">Đơn vị tính<select name="unit" required>'+units+'</select></label>'+
      '<label class="am-field">Giá bán (đ)<input name="price" data-money inputmode="numeric" min="0" '+
      'max="999999999999999" value="'+e(product.price == null?'':AtinoMoney.format(product.price))+'" required></label></div>'+
-     field('Màu','color',product.labelInfo?.color,80,'sql-colors')+'<datalist id="sql-colors">'+colorOptions+'</datalist>'+
+     (code?'<label class="am-field">Màu<select name="color" required>'+editColors.map(color=>'<option value="'+e(color)+'"'+(color===product.labelInfo?.color?' selected':'')+'>'+e(color)+'</option>').join('')+'</select></label>':field('Màu','color',product.labelInfo?.color,80,'sql-colors')+'<datalist id="sql-colors">'+colorOptions+'</datalist>')+
      (code?'<label class="am-field" data-product-size hidden>Kích cỡ<select name="size" disabled required>'+editSizes+'</select></label>':
      '<fieldset class="am-span-2 op-product-sizes" data-product-size hidden disabled><legend>Kích cỡ</legend><div class="op-size-options">'+
        sizeChoices+'</div></fieldset>')+'</div>',
    onOpen(form){
+     if(code){
+       const color=form.elements.color,size=form.elements.size;
+       function chooseVariant(rebuild){
+         const options=modelVariants.filter(row=>row.labelInfo?.color===color.value);
+         if(rebuild){const before=size.value;size.replaceChildren(...[...new Set(options.flatMap(row=>row.sizes||[]))].sort((a,b)=>sizes.indexOf(a)-sizes.indexOf(b)).map(value=>new Option(value,value)));if([...size.options].some(o=>o.value===before))size.value=before;}
+         selectedCode=options.find(row=>row.sizes?.includes(size.value))?.code;
+         const note=form.querySelector('.am-muted.am-span-2');
+         if(note)note.textContent='Mẫu '+product.modelCode+' · '+color.value+' · '+size.value+'. Tên, danh mục, giá và đơn vị tính dùng chung cho cả mẫu.';
+       }
+       color.addEventListener('change',()=>chooseVariant(true));
+       size.addEventListener('change',()=>chooseVariant(false));
+       chooseVariant(true);
+     }
      const model=form.elements.modelCode;
      const fields=form.querySelector('[data-model-fields]');
      const other=form.querySelector('[data-other-category]');
@@ -689,11 +705,12 @@ function editProduct(code,onCreated){
    },
    async onSubmit(form){
      const fields=Object.fromEntries(new FormData(form));
-     fields.code=code;
+     fields.code=selectedCode;
+     if(code&&!selectedCode)throw new Error('Chọn màu và kích cỡ có trong mẫu sản phẩm.');
      if (fields.category==='__other__') fields.category=fields.otherCategory.trim();
      if (!form.elements.price.disabled) fields.price=AtinoMoney.read(form.elements.price);
      if (form.querySelector('[data-product-size]').hidden) {
-       fields.sizes=[code && fields.category===product.category ? currentSize : 'Freesize'];
+       fields.sizes=[code && fields.category===product.category ? M.data.products.find(row=>row.code===selectedCode)?.sizes?.[0] : 'Freesize'];
      } else if (!code) {
        fields.sizes=new FormData(form).getAll('sizes');
        if (!fields.sizes.length) throw new Error('Chọn ít nhất một kích cỡ.');
