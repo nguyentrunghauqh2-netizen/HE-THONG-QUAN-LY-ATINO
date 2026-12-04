@@ -1338,4 +1338,15 @@ def online_assets(filename):
 
 
 if __name__ == "__main__":
+    if sys.platform == "win32":
+        import socket
+        from werkzeug.serving import BaseWSGIServer
+        # Windows SO_REUSEADDR can allow old and new servers to share this port.
+        # Reserve the listener exclusively so a second launch fails safely.
+        BaseWSGIServer.allow_reuse_address = False
+        _server_bind = BaseWSGIServer.server_bind
+        def _exclusive_server_bind(self):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            return _server_bind(self)
+        BaseWSGIServer.server_bind = _exclusive_server_bind
     app.run(host="127.0.0.1", port=5001, debug=False)
