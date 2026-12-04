@@ -12,7 +12,7 @@
   }
 
   function set(input, amount) {
-    input.value = document.activeElement === input && Number.isSafeInteger(amount) ? String(amount) : format(amount);
+    input.value = format(amount);
     validate(input);
   }
 
@@ -29,34 +29,44 @@
 
   function formatInput(input) {
     const amount = read(input);
-    if (Number.isSafeInteger(amount)) input.value = format(amount);
+    if (Number.isSafeInteger(amount)) {
+      const before=input.value;
+      const start=input.selectionStart ?? before.length,end=input.selectionEnd ?? start;
+      const left=before.slice(0,start).replace(/\D/g,'').length;
+      const right=before.slice(0,end).replace(/\D/g,'').length;
+      const direction=input.selectionDirection || 'none';
+      const next=format(amount);
+      if(next!==before){
+        input.value=next;
+        const position=count=>{
+          if(count===0)return 0;
+          let digits=0;for(let index=0;index<next.length;index++)if(/\d/.test(next[index])&&++digits===count)return index+1;
+          return next.length;
+        };
+        if(document.activeElement===input)input.setSelectionRange(start===before.length?next.length:position(left),end===before.length?next.length:position(right),direction);
+      }
+    }
     validate(input);
   }
 
-  // Keep the browser and IME in control of the caret while a value is edited.
-  document.addEventListener('focusin', event => {
-    const input = event.target;
-    if (!input.matches?.('[data-money]')) return;
-    const amount = read(input);
-    if (!Number.isSafeInteger(amount)) return;
-    const before = input.value;
-    const start = before.slice(0,input.selectionStart ?? before.length).replace(/\D/g,'').length;
-    const end = before.slice(0,input.selectionEnd ?? before.length).replace(/\D/g,'').length;
-    input.value = String(amount);
-    input.setSelectionRange(Math.min(start,input.value.length),Math.min(end,input.value.length));
+  const composing=new WeakSet();
+  document.addEventListener('compositionstart',event=>{
+    if(event.target.matches?.('[data-money]'))composing.add(event.target);
+  },true);
+  document.addEventListener('focusin',event=>{
+    if(event.target.matches?.('[data-money]'))formatInput(event.target);
   });
-
-  document.addEventListener('input', event => {
-    const input = event.target;
-    if (!input.matches?.('[data-money]')) return;
-    if (event.isComposing) return;
-    validate(input);
-  }, true);
-
-  document.addEventListener('compositionend', event => {
-    const input = event.target;
-    if (input.matches?.('[data-money]')) validate(input);
-  }, true);
+  document.addEventListener('input',event=>{
+    const input=event.target;
+    if(!input.matches?.('[data-money]')||event.isComposing||composing.has(input))return;
+    formatInput(input);
+  },true);
+  document.addEventListener('compositionend',event=>{
+    const input=event.target;
+    if(!input.matches?.('[data-money]'))return;
+    composing.delete(input);formatInput(input);
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  },true);
 
   document.addEventListener('focusout', event => {
     if (event.target.matches?.('[data-money]')) formatInput(event.target);

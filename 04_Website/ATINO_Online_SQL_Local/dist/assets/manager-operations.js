@@ -749,7 +749,7 @@
 
   function checkoutTable(items) {
     const lines = items.map(row => '<tr><td><strong>'+E(productName(row))+'</strong><small>'+
-      E([row.code,row.size].filter(Boolean).join(' · '))+'</small></td><td>'+E(row.qty)+'</td><td>'+
+      E([row.code,product(row.code)?.labelInfo?.color && 'Màu: '+product(row.code).labelInfo.color,row.size && 'Size: '+row.size].filter(Boolean).join(' · '))+'</small></td><td>'+E(row.qty)+'</td><td>'+
       M.money(row.unitPrice)+'</td><td>'+M.money(row.lineTotal)+'</td></tr>').join('');
     return '<table class="op-checkout-table" aria-label="Mặt hàng trên hóa đơn"><thead><tr>'+
       '<th scope="col">Sản phẩm</th><th scope="col"><abbr title="Số lượng">SL</abbr></th>'+

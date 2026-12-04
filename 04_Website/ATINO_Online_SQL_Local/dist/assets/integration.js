@@ -65,7 +65,7 @@ openPayment=async function(method,lines){
  const input={lines,method,shiftSlot:byId('checkout-shift').querySelector('select')?.value || '',...readBuyer(customerPanel)};
  const q=await ERP.quoteSale(input);pendingSale={lines,method,total:q.total,erpInput:input,requestId:requestId()};
  byId('payment-title').textContent='Thanh toán '+method.toLowerCase();
- byId('payment-items').innerHTML=q.items.map(i=>`<li>${escapeHtml(i.name)} · ${escapeHtml(i.size)} · ${i.qty} × ${money.format(i.unitPrice)}</li>`).join('');
+ byId('payment-items').innerHTML=q.items.map(i=>`<li>${escapeHtml(i.name)} · ${escapeHtml(state.products.find(p=>p.code===i.code)?.labelInfo?.color || '')} · ${escapeHtml(i.size)} · ${i.qty} × ${money.format(i.unitPrice)}</li>`).join('');
  byId('payment-total').textContent='Cần thu: '+money.format(q.total);
  const adjustment = q.cashAdjustment ? `<div class="op-cash-adjustment">
    <span>Tiền hàng sau giảm</span><strong>${money.format(q.subtotal)}</strong>
