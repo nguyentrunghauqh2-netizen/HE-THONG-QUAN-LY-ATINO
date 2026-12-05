@@ -23,7 +23,7 @@ customerPanel.id='checkout-customer';customerPanel.hidden=true;customerPanel.cla
 customerPanel.innerHTML=`${buyerFields}<div id="checkout-shift"></div><p id="checkout-customer-error" class="text-sm text-red-700 mt-3" role="alert" hidden></p>`;
 window.AtinoCustomers.bind(customerPanel);
 byId('sale-total').before(customerPanel);
-const paymentExtra=document.createElement('div');paymentExtra.id='checkout-payment-extra';paymentExtra.className='space-y-3 my-3';byId('payment-total').after(paymentExtra);
+const paymentExtra=document.createElement('div');paymentExtra.id='checkout-payment-extra';paymentExtra.className='space-y-3 my-3';byId('payment-total').closest('.op-payment-layout').after(paymentExtra);
 let loadSequence=0;
 
 const stockFields=document.createElement('section');
@@ -65,14 +65,18 @@ openPayment=async function(method,lines){
  const input={lines,method,shiftSlot:byId('checkout-shift').querySelector('select')?.value || '',...readBuyer(customerPanel)};
  const q=await ERP.quoteSale(input);pendingSale={lines,method,total:q.total,erpInput:input,requestId:requestId()};
  byId('payment-title').textContent='Thanh toán '+method.toLowerCase();
- byId('payment-items').innerHTML=q.items.map(i=>`<li>${escapeHtml(i.name)} · ${escapeHtml(state.products.find(p=>p.code===i.code)?.labelInfo?.color || '')} · ${escapeHtml(i.size)} · ${i.qty} × ${money.format(i.unitPrice)}</li>`).join('');
- byId('payment-total').textContent='Cần thu: '+money.format(q.total);
- const adjustment = q.cashAdjustment ? `<div class="op-cash-adjustment">
-   <span>Tiền hàng sau giảm</span><strong>${money.format(q.subtotal)}</strong>
-   <span>Làm tròn tiền mặt</span><strong>${q.cashAdjustment > 0 ? '+' : ''}${money.format(q.cashAdjustment)}</strong>
- </div>` : '';
- paymentExtra.innerHTML=`${adjustment}<p>Khách hàng: <strong>${escapeHtml([q.customerName,q.customerPhone].filter(Boolean).join(' · '))}</strong></p>${method==='Tiền mặt'?`<label class="block">Khách đưa (đ)<input id="checkout-cash" class="field" data-money inputmode="numeric" min="${q.total}" max="100000000000000" value="${AtinoMoney.format(q.total)}"></label><p id="checkout-change">Tiền trả lại: 0 ₫</p>`:`<label class="block"><input id="checkout-transfer-confirmed" type="checkbox"> Tôi đã kiểm tra và nhận đủ tiền chuyển khoản</label>`}`;
- const cash=byId('checkout-cash');if(cash)cash.addEventListener('input',()=>{const received=AtinoMoney.read(cash);byId('checkout-change').textContent='Tiền trả lại: '+(Number.isFinite(received)?money.format(Math.max(0,received-q.total)):'—');});
+ byId('payment-items').innerHTML=window.AtinoDocuments.paymentTableHtml(q.items,{products:state.products});
+ byId('payment-total').querySelector('strong').textContent=money.format(q.total);
+ const breakdown=byId('payment-breakdown');
+ breakdown.hidden=!q.cashAdjustment;
+ breakdown.innerHTML=q.cashAdjustment ? `
+   <div><dt>Tiền hàng sau giảm</dt><dd>${money.format(q.subtotal)}</dd></div>
+   <div><dt>Làm tròn tiền mặt</dt><dd>${q.cashAdjustment > 0 ? '+' : ''}${money.format(q.cashAdjustment)}</dd></div>` : '';
+ paymentExtra.innerHTML=`<p>Khách hàng: <strong>${escapeHtml([q.customerName,q.customerPhone].filter(Boolean).join(' · '))}</strong></p>${method==='Tiền mặt'?`<div class="ae-cash-fields"><label>Tiền khách đưa<input id="checkout-cash" class="field" data-money data-cash-digits inputmode="numeric" min="${q.total}" max="100000000000000" value="${AtinoMoney.format(q.total)}"></label><label>Tiền trả lại khách<output id="checkout-change" class="field" aria-live="polite">0 ₫</output></label></div>`:`<label class="block"><input id="checkout-transfer-confirmed" type="checkbox"> Tôi đã kiểm tra và nhận đủ tiền chuyển khoản</label>`}`;
+ const cash=byId('checkout-cash');if(cash)cash.addEventListener('input',()=>{
+   const received=AtinoMoney.read(cash);
+   byId('checkout-change').textContent=!Number.isFinite(received)?'—':received<q.total?'Còn thiếu '+money.format(q.total-received):money.format(received-q.total);
+ });
  byId('payment-error').textContent='';byId('confirm-sale').textContent='Xác nhận · Lưu hóa đơn';byId('confirm-sale').disabled=false;
  const showTransferQr=method==='Chuyển khoản'&&q.total>0&&Boolean(transferAccount);
  byId('transfer-qr-panel').hidden=!showTransferQr;byId('payment-qr').hidden=true;
@@ -88,7 +92,7 @@ const originalPersist=persistDocument;
 persistDocument=async function(type,lines,extra={}){
  if(!currentUser||!['receipt','transfer'].includes(type))return originalPersist(type,lines,extra);
  const payload={type:type==='receipt'?'receipt':'dispatch',
-   lines:lines.map(({code,size,qty,plannedQty,note})=>({code,size,qty,plannedQty,note}))};
+   lines:lines.map(({code,size,qty,unitPrice,sellingPrice,note})=>({code,size,qty,...(type==='receipt'?{sellingPrice}:{unitPrice}),note}))};
  if(type==='transfer'){payload.reason=byId('employee-export-reason').value.trim();}
  const signature=JSON.stringify(payload);if(saveAttempt?.signature!==signature)saveAttempt={signature,key:requestId()};
  const result=await ERP.saveStockDocument({...payload,requestId:saveAttempt.key});await refreshStore();saveAttempt=null;return state.movements.find(d=>d.id===result.id);

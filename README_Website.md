@@ -1,6 +1,6 @@
 # Mã nguồn website ATINO
 
-Bản lưu mã nguồn ngày 04/12/2026.
+Bản lưu mã nguồn ngày 06/12/2026.
 
 - `04_Website/ATINO_Online_SQL_Local` chứa máy chủ và giao diện ATINO đang dùng ở cổng 5001.
 - `04_Website` chứa phần kết nối SQL Server, công cụ đặt mật khẩu và các tệp khởi động Windows.
@@ -15,9 +15,15 @@ Trong `04_Website`, chạy `python local_setup.py` để tạo cấu hình và k
 
 Các bản SQL cập nhật phản ánh lịch sử thay đổi. Khi phục hồi vào một cơ sở dữ liệu khác, cần đối chiếu cấu trúc và phiên bản đã áp dụng trước khi chạy tiếp. Mã nguồn hiện dùng cơ sở dữ liệu 18 bảng, với thông tin khách hàng trong `KHACH_HANG`.
 
+Các tệp bổ sung nằm trong `04_Website/ATINO_Online_SQL_Local`.
+
+- `Cap_nhat_don_gia_phieu_kho.sql` lưu giá bán niêm yết trên từng dòng phiếu kho.
+- `Cap_nhat_ma_ngan_va_anh.py` chuyển mã nghiệp vụ sang `nvarchar(10)` và bổ sung hỗ trợ ảnh sản phẩm. `Fix_code_declarations.sql` đồng bộ khai báo mã trong các view và trigger liên quan.
+- `Cap_nhat_huy_hoa_don.py` cập nhật trigger để hoàn tồn khi hủy hóa đơn. Hai script Python chạy thử trong giao dịch hoàn tác theo mặc định, lấy `--apply` để lưu thay đổi.
+
 ## Trạng thái chức năng
 
-Quản lý chọn ca cửa hàng đang mở để bán và đổi hàng. Nhân viên chỉ bán và đổi trong ca được phân. Phiếu đổi lưu người thực hiện. Giao diện nhân viên có nhập kho, xuất kho, bán hàng và đổi hàng.
+Nhân viên bán và đổi hàng trong ca được phân. Phiếu đổi lưu người thực hiện. Giao diện nhân viên có nhập kho, xuất kho, bán hàng và đổi hàng.
 
 Ô tỉnh/thành của nhân viên dùng danh mục 34 đơn vị hành chính cấp tỉnh sau sắp xếp, theo Quyết định 19/2025/QĐ-TTg. Thông tin cũ được giữ khi chỉnh sửa hồ sơ.
 
@@ -29,7 +35,7 @@ GPT Site đang phát hành phiên bản 26 và chuyển tiếp đến API SQL qu
 
 Đây là kết nối tạm. Máy chạy web, SQL Server và tiến trình Cloudflare cần được giữ hoạt động. Khi tạo tunnel mới, cập nhật biến môi trường hosting `ATINO_API_ORIGIN` rồi triển khai lại phiên bản đã lưu. Địa chỉ tunnel và thông tin xác thực được quản lý riêng trên máy và dịch vụ hosting.
 
-Ô tiền giữ số đang nhập và định dạng hàng nghìn khi rời ô. Màn đổi hàng của quản lý và nhân viên có nút xem hóa đơn gốc và hiển thị đơn giá thực trả của hàng đem đổi.
+Ô tiền khách đưa định dạng hàng nghìn khi nhập. Màn đổi hàng của quản lý và nhân viên có nút xem hóa đơn gốc và hiển thị đơn giá thực trả của hàng đem đổi.
 
 Tệp cấu hình bí mật, mật khẩu thật, khóa truy cập, thư viện cài trên máy và bản sao lưu cơ sở dữ liệu được giữ tại máy chạy.
 

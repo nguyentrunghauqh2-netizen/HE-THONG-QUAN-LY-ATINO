@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="vi">
 <head>
     <meta charset="UTF-8">
@@ -302,6 +302,7 @@ button:disabled {opacity:.58;cursor:wait}body[data-page=login] .fab {display:non
         #save-transaction[hidden], #payment-choices[hidden], #transfer-qr-panel[hidden], #payment-qr[hidden] { display:none; }
         #payment-qr { width:min(100%,16rem); height:auto; image-rendering:pixelated; margin:.5rem auto; }
         #payment-dialog,#payment-dialog button,.payment-choice { text-transform:none; }
+        #payment-dialog { width:min(92vw,50rem); }
         #new-receipt-product[hidden] { display:none; }
         .payment-choice { min-height:4rem; font-size:1rem; }
         #labels-dialog { text-transform:none; }
@@ -365,16 +366,17 @@ button:disabled {opacity:.58;cursor:wait}body[data-page=login] .fab {display:non
     .atino-color-options button:hover,.atino-color-options button[aria-pressed=true]{background:#edf4ff;color:#1555bd}
     .op-color-choice,.ae-color-choice{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:13px;color:#526780}
     .op-color-choice[hidden],.ae-color-choice[hidden]{display:none}
-    .op-color-choice select,.ae-color-choice select{width:180px!important;max-width:100%;min-height:36px!important;padding:6px 10px!important;font-size:14px!important;margin:0!important}
+    .op-color-choice select:not(:is(.op-stock-dialog,.op-exchange-dialog) *),.ae-color-choice select{width:180px!important;max-width:100%;min-height:36px!important;padding:6px 10px!important;font-size:14px!important;margin:0!important}
     </style>
     <link rel="stylesheet" href="assets/account.css?v=atino-21">
-    <link rel="stylesheet" href="assets/manager.css?v=v25-dieu-chinh-ca">
-    <script src="assets/money-input.js?v=v32-live-money"></script>
-    <link rel="stylesheet" href="assets/employee.css?v=v25-documents">
+    <link rel="stylesheet" href="assets/manager.css?v=v64-payment-summary">
+    <script src="assets/money-input.js?v=v44-local-stock-catalog"></script>
+    <link rel="stylesheet" href="assets/employee.css?v=v45-local-catalog">
     <link rel="stylesheet" href="assets/search.css?v=32f948f115fd">
     <link rel="stylesheet" href="assets/login.css?v=atino-21">
     <link rel="stylesheet" href="assets/portal.css?v=v25-navy">
     <link rel="stylesheet" href="assets/compact.css?v=v26-doi-hang">
+    <link rel="stylesheet" href="assets/manager-theme-v2.css?v=5">
 </head>
 <body class="font-sans text-gray-800 pb-24" data-page="login">
 
@@ -587,7 +589,7 @@ button:disabled {opacity:.58;cursor:wait}body[data-page=login] .fab {display:non
         <p id="receipt-review-supplier" class="text-sm mb-3"></p>
         <div class="overflow-x-auto">
             <table class="w-full text-sm text-left">
-                <thead><tr><th scope="col">Sản phẩm</th><th scope="col">Size</th><th scope="col">Số lượng</th><th scope="col" data-receipt-only>Theo chứng từ</th><th scope="col">Ghi chú từng món</th></tr></thead>
+                <thead><tr><th scope="col">Sản phẩm</th><th scope="col">Size</th><th scope="col" id="stock-review-quantity">Số lượng</th><th scope="col">Giá bán niêm yết</th><th scope="col" id="stock-review-amount">Thành tiền</th><th scope="col">Ghi chú từng món</th></tr></thead>
                 <tbody id="receipt-review-items"></tbody>
             </table>
         </div>
@@ -600,8 +602,13 @@ button:disabled {opacity:.58;cursor:wait}body[data-page=login] .fab {display:non
     </dialog>
     <dialog id="payment-dialog" aria-labelledby="payment-title" class="card w-[min(92vw,32rem)] max-h-[88vh] overflow-auto p-5 backdrop:bg-slate-900/50">
         <h2 id="payment-title" class="heading" tabindex="-1"></h2>
-        <ul id="payment-items" class="text-sm space-y-1"></ul>
-        <p id="payment-total" class="text-xl font-bold text-blue-900 my-3"></p>
+        <div class="op-payment-layout">
+            <div id="payment-items"></div>
+            <div class="op-payment-summary">
+                <dl id="payment-breakdown" class="op-payment-breakdown" hidden></dl>
+                <p id="payment-total" class="op-checkout-due"><span>Tổng thanh toán</span><strong></strong></p>
+            </div>
+        </div>
         <div id="transfer-qr-panel" class="border-t py-3 text-center" hidden>
             <canvas id="payment-qr" class="block" role="img" aria-label="VietQR chuyển khoản theo tổng hóa đơn" hidden></canvas>
             <p id="payment-account" class="font-semibold text-blue-900"></p>
@@ -2524,6 +2531,7 @@ function escapeHtml(value) {
 
 function imageUrl(value) {
     if (!value) return '';
+    if (/^\/online-api\/product-photo\/[\w-]{1,10}\?v=[A-F\d]{64}$/i.test(value)) return value;
     if (window.AtinoImages?.isDataImage(value)) return value;
     try {
         const url = new URL(value);
@@ -2697,7 +2705,7 @@ function renderSales() {
         return `<details class="rounded-xl border border-slate-200 p-3">
             <summary class="cursor-pointer font-semibold">${escapeHtml(sale.id)} · ${opening} · ${money.format(saleTotal(sale))}</summary>
             ${window.AtinoDocuments
-                ? `<div class="sale-receipt-preview">${window.AtinoDocuments.saleReceiptHtml(sale, {staff: state.staff || [], customers: state.customers || []})}</div>`
+                ? `<div class="sale-receipt-preview">${window.AtinoDocuments.saleReceiptHtml(sale, {staff: state.staff || [], customers: state.customers || [], products: state.products || [], detail: true})}</div>`
                 : `<p class="mt-2 text-sm">Thanh toán: ${escapeHtml(sale.note)}</p>
             <p class="mt-1 text-sm">Người lập: ${escapeHtml(sale.employeeId || '—')} · ${escapeHtml(sale.employeeName || '')}</p>
             <ul class="space-y-1 mt-3 text-sm">${sale.items.map(item =>
@@ -2737,7 +2745,7 @@ async function printInvoice(button) {
         state = result.state;
         sale = state.movements.find(item => item.type === 'sale' && item.id === id);
         const printedAt = sale.lastPrintedAt;
-        byId('invoice-paper').innerHTML = window.AtinoDocuments.saleReceiptHtml(sale, {staff: state.staff || [], customers: state.customers || []});
+        byId('invoice-paper').innerHTML = window.AtinoDocuments.saleReceiptHtml(sale, {staff: state.staff || [], customers: state.customers || [], products: state.products || []});
         document.body.classList.add('printing-invoice');
         window.print();
         if (page === 'sales') {
@@ -2816,12 +2824,14 @@ function createLine() {
     line.className = 'movement rounded-xl bg-slate-50 border border-slate-200 p-3';
     line.classList.toggle('sale-line', sale);
     const options = window.AtinoProductGroups.groups(selectableProducts(),false).map(product =>
-        `<option value="${escapeHtml(product.code)}">${escapeHtml(product.modelCode||product.code)} · ${escapeHtml(product.name)}${product.active===false?' · Ngừng bán':''}</option>`).join('');
+        `<option value="${escapeHtml(product.code)}">${escapeHtml(product.name)}</option>`).join('');
     line.innerHTML = `
         <label>Sản phẩm<select name="item" class="field" required><option value="">Chọn sản phẩm</option>${options}</select><span class="ae-color-choice" hidden>Màu<select name="color" class="field" aria-label="Màu sắc"></select></span></label>
         <label>Size<select name="size" class="field" required ${sale ? 'disabled' : ''}><option value="">Chọn size</option></select></label>
-        <label>${movementType === 'receipt' ? 'Thực nhận' : 'Số lượng'}<input name="qty" class="field" required type="number" inputmode="numeric" min="${movementType === 'receipt' ? 0 : 1}" max="${quantityLimit}" step="1"></label>
-        ${movementType === 'receipt' ? '<label>Theo chứng từ<input name="plannedQty" class="field" type="number" min="1" max="100000" step="1" placeholder="Nếu khác thực nhận"></label>' : ''}
+        <label>${movementType === 'receipt' ? 'Thực nhận' : 'Số lượng'}<input name="qty" class="field" required type="number" inputmode="numeric" min="1" max="${quantityLimit}" step="1"></label>
+        ${movementType === 'receipt' ? '<label>Giá bán niêm yết (đ)<input name="sellingPrice" class="field" data-money inputmode="numeric" min="1" max="1000000000" required></label>' : ''}
+        ${movementType === 'transfer' ? '<label>Giá bán niêm yết<output data-list-price>—</output></label>' : ''}
+        ${movementType === 'transfer' ? '<label>Thành tiền<output data-stock-amount>—</output></label>' : ''}
         ${sale ? '<p class="line-price text-sm pb-2"></p>' : '<label>Ghi chú từng món<input name="lineNote" class="field" maxlength="350"></label>'}
         <button type="button" data-remove-line class="secondary">Bỏ dòng</button>`;
     return line;
@@ -2873,13 +2883,21 @@ function fillSizes(line) {
 }
 
 transactionLines.addEventListener('change',event=>{if(event.target.name==='color'){fillSizes(event.target.closest('.movement'));updateTotal();}});
-function fillReceiptPrice() {}
+function fillReceiptPrice(line) {
+    const model = line.querySelector('[name=item]').value;
+    const code = window.AtinoProductGroups.resolve(state.products, model, line.querySelector('[name=size]').value, line.querySelector('[name=color]').value);
+    const input = line.querySelector('[name=sellingPrice]');
+    if (input && input.dataset.variant !== code) {
+        AtinoMoney.set(input, state.products.find(product => product.code === code)?.price);
+        input.dataset.variant = code;
+    }
+}
 function receiptLines() {
     return [...transactionLines.children].map(line => ({
         code:window.AtinoProductGroups.resolve(state.products,line.querySelector('[name=item]').value,line.querySelector('[name=size]').value,line.querySelector('[name=color]').value),
         size:line.querySelector('[name=size]').value,
         qty:line.querySelector('[name=qty]').valueAsNumber,
-        plannedQty:line.querySelector('[name=plannedQty]').value,
+        sellingPrice:AtinoMoney.read(line.querySelector('[name=sellingPrice]')),
         note:line.querySelector('[name=lineNote]').value.trim()
     }));
 }
@@ -2902,24 +2920,44 @@ function showStockReview(draft, items, partner) {
     pendingStockReview = draft;
     byId('receipt-review-title').textContent = receipt ? 'Xem lại phiếu nhập' : 'Xem lại phiếu xuất';
     byId('receipt-review-supplier').textContent = partner;
-    for (const header of receiptReview.querySelectorAll('[data-receipt-only]')) header.hidden = !receipt;
-    byId('receipt-review-items').innerHTML = items.map(item => `<tr>
+    byId('stock-review-quantity').textContent = receipt ? 'Thực nhận' : 'Số lượng xuất';
+    byId('stock-review-amount').hidden = receipt;
+    const summary = AtinoDocuments.stockSummary({type:receipt?'receipt':'dispatch',items});
+    byId('receipt-review-items').innerHTML = summary.rows.map(item => `<tr>
         <td>${escapeHtml(item.code)} · ${escapeHtml(item.name)}</td>
-        <td>${escapeHtml(item.size)}</td><td>${item.qty}</td>${receipt ? `<td>${item.plannedQty}</td>` : ''}<td>${escapeHtml(item.note || '—')}</td></tr>`).join('');
-    const count = items.reduce((sum, item) => sum + item.qty, 0);
-    byId('receipt-review-total').textContent = 'Tổng số lượng: ' + count + ' sản phẩm';
+        <td>${escapeHtml(item.size)}</td><td>${item.qty}</td><td>${item.price == null ? '—' : money.format(item.price)}</td>${receipt ? '' : '<td>'+(item.value == null ? '—' : money.format(item.value))+'</td>'}<td>${escapeHtml(receipt ? item.note : item.note || '—')}</td></tr>`).join('');
+    byId('receipt-review-total').textContent = (receipt?'Tổng thực nhận: ':'Tổng số xuất: ')+summary.qty+
+        (receipt?' · Tổng giá trị theo giá bán: ':' · Tổng giá trị: ')+(summary.retailTotal == null ? '—' : money.format(summary.retailTotal));
     byId('receipt-review-error').textContent = '';
     receiptReview.showModal();
     byId('receipt-review-title').focus();
 }
 
 function updateTotal() {
-    byId('sale-total').hidden = movementType === 'transfer';
-    if (movementType === 'transfer') return;
-    if (movementType === 'receipt') {
-        const lines = receiptLines().filter(item => item.code && item.size && Number.isInteger(item.qty) && item.qty > 0 && item.qty <= quantityLimit);
-        const count = lines.reduce((sum, item) => sum + item.qty, 0);
-        byId('sale-total').textContent = 'Tổng số lượng: ' + count + ' sản phẩm';
+    if (movementType === 'receipt' || movementType === 'transfer') {
+        const receipt = movementType === 'receipt';
+        let count = 0, total = 0;
+        for (const line of transactionLines.children) {
+            let price;
+            if (receipt) {
+                fillReceiptPrice(line);
+                price = AtinoMoney.read(line.querySelector('[name=sellingPrice]'));
+            } else {
+                const code = window.AtinoProductGroups.resolve(state.products,line.querySelector('[name=item]').value,
+                    line.querySelector('[name=size]').value,line.querySelector('[name=color]').value);
+                price = state.products.find(product => product.code === code)?.price ?? NaN;
+                const display = line.querySelector('[data-list-price]');
+                display.textContent = Number.isFinite(price) ? money.format(price) : '—';
+                display.dataset.value = Number.isFinite(price) ? price : '';
+            }
+            const qty = line.querySelector('[name=qty]').valueAsNumber;
+            const filled = line.querySelector('[name=size]').value && Number.isInteger(qty) && qty > 0 && qty <= quantityLimit;
+            const amount = qty * price;
+            if (!receipt) line.querySelector('[data-stock-amount]').textContent = filled && Number.isFinite(amount) ? money.format(amount) : '—';
+            if (filled) { count += qty; total += amount; }
+        }
+        byId('sale-total').textContent = (receipt?'Tổng thực nhận: ':'Tổng số xuất: ')+count+
+            (receipt?' · Tổng giá trị theo giá bán: ':' · Tổng giá trị: ')+(Number.isFinite(total) ? money.format(total) : '—');
         return;
     }
     let total = 0;
@@ -3035,7 +3073,7 @@ productForm.addEventListener('submit', async event => {
         receiptProducts.set(product.code, product);
         const rows = [...transactionLines.children];
         for (const row of rows) {
-            row.querySelector('[name=item]').add(new Option(product.code + ' · ' + product.name, product.code));
+            row.querySelector('[name=item]').add(new Option(product.name, product.code));
         }
         const row = rows.find(row => !row.querySelector('[name=item]').value) ?? addLine();
         row.querySelector('[name=item]').value = product.code;
@@ -3069,7 +3107,7 @@ transactionForm.addEventListener('submit', async event => {
     const lines = [...transactionLines.children].map(line => ({
         code:window.AtinoProductGroups.resolve(state.products,line.querySelector('[name=item]').value,line.querySelector('[name=size]').value,line.querySelector('[name=color]').value), size:line.querySelector('[name=size]').value, qty:line.querySelector('[name=qty]').valueAsNumber,
         unitPrice:line.querySelector('[name=unitPrice]') ? AtinoMoney.read(line.querySelector('[name=unitPrice]')) : undefined,
-        ...(type === 'transfer' ? {note:line.querySelector('[name=lineNote]').value.trim()} : {})
+        ...(type === 'transfer' ? {unitPrice:Number(line.querySelector('[data-list-price]').dataset.value),note:line.querySelector('[name=lineNote]').value.trim()} : {})
     }));
     if (type === 'sale') {
         const method = event.submitter?.dataset.payment;
@@ -3129,9 +3167,9 @@ function openPayment(method, lines) {
     const total = preview.items.reduce((sum, item) => sum + item.qty * item.unitPrice, 0);
     pendingSale = {lines, method, total};
     byId('payment-title').textContent = 'Thanh toán ' + method.toLowerCase();
-    byId('payment-items').innerHTML = preview.items.map(item =>
-        `<li>${escapeHtml(item.name)} · ${item.size} · ${item.qty} × ${money.format(item.unitPrice)}</li>`).join('');
-    byId('payment-total').textContent = 'Cần thu: ' + money.format(total);
+    byId('payment-items').innerHTML = window.AtinoDocuments.paymentTableHtml(preview.items, {products: state.products});
+    byId('payment-total').querySelector('strong').textContent = money.format(total);
+    byId('payment-breakdown').hidden = true;
     byId('payment-error').textContent = '';
     const transfer = method === 'Chuyển khoản';
     if (window.AtinoDemo) byId('confirm-sale').textContent = 'Lưu hóa đơn';
@@ -3264,17 +3302,17 @@ labelsDialog.addEventListener('close', () => document.body.classList.remove('pri
 <script src="assets/vendor/jszip-3.10.1.min.js?v=acc7e41455a8"></script>
 <script src="assets/workbook.js?v=c6acd7ff5430"></script>
 <script src="assets/report-export.js?v=atino-25"></script>
-<script src="assets/documents.js?v=v26-nguoi-thuc-hien"></script>
-    <script src="assets/manager-shell.js?v=v30-edit-colors"></script>
-<script src="assets/manager-people.js?v=v28-size"></script>
-<script src="assets/customers.js?v=v26-chon-khach"></script>
-<script src="assets/manager-operations.js?v=v31-payment-color"></script>
+<script src="assets/documents.js?v=v67-printed-invoice-phone"></script>
+    <script src="assets/manager-shell.js?v=v45-local-catalog"></script>
+<script src="assets/manager-people.js?v=v44-local-stock-catalog"></script>
+<script src="assets/customers.js?v=v38-sale"></script>
+<script src="assets/manager-operations.js?v=v68-sale-excel-phone"></script>
 <script src="assets/manager-promotions.js?v=v25-menu-khuyen-mai"></script>
-<script src="assets/integration.js?v=v31-payment-color"></script>
+<script src="assets/integration.js?v=v64-payment-summary"></script>
 <script src="assets/account-ui.js?v=v28-size"></script>
-<script src="assets/employee-tasks.js?v=v28-size"></script>
-<script src="assets/color-picker.js?v=v28-size"></script>
-<script src="assets/employee-shell.js?v=v28-size"></script>
+<script src="assets/employee-tasks.js?v=v45-local-catalog"></script>
+<script src="assets/color-picker.js?v=v50-exchange-layout"></script>
+<script src="assets/employee-shell.js?v=v55-sale-detail"></script>
 <script>startWorkspace();</script>
 <script type="text/plain" id="third-party-licenses">qr-code-license.txt
 QRCode for JavaScript

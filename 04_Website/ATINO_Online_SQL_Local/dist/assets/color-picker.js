@@ -1,5 +1,5 @@
 (() => {
- const selector='select[data-line-color],select[data-color],select[name="color"]';
+ const selector='select[data-line-color]:not(:is(.op-stock-dialog,.op-exchange-dialog) *),select[data-color],select[name="color"]';
  const e=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  function mount(select){
   if(select.dataset.picker)return;

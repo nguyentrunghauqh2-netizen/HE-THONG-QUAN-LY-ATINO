@@ -80,8 +80,7 @@
     productFilter.hidden = Boolean(routes[route].task);
     const receipt = route === 'receipt';
     const columns = ['Sản phẩm','Kích cỡ',receipt?'Thực nhận':'Số lượng'];
-    if (receipt) columns.push('Theo chứng từ');
-    if (receipt || route === 'transfer') columns.push('Ghi chú từng món');
+    if (receipt || route === 'transfer') columns.push('Giá bán niêm yết',...(receipt ? [] : ['Thành tiền']),'Ghi chú từng món');
     if (route === 'sale') columns.push('Giá và thành tiền');
     lineHead.replaceChildren(...columns.map(text=>{
       const cell = document.createElement('span');
@@ -260,7 +259,7 @@
     const sale=doc.type==='sale';
     const Docs=window.AtinoDocuments,stockDoc=['receipt','dispatch'].includes(doc.type),exchange=doc.type==='exchange';
     const ctx={staff:state.staff||[],products:state.products||[],highlightCode:highlight,inDialog:true};
-    const richBody=Docs&&sale?`<div class="ae-receipt-paper">${Docs.saleReceiptHtml(doc,{staff:state.staff||[],customers:state.customers||[]})}</div>`
+    const richBody=Docs&&sale?`<div class="ae-receipt-paper">${Docs.saleReceiptHtml(doc,{...ctx,customers:state.customers||[],detail:true})}</div>`
       :Docs&&stockDoc?Docs.stockHtml(doc,ctx)
       :Docs&&exchange?Docs.exchangeHtml(doc,ctx)
       :`<dl class="ae-detail-meta"><div><dt>Thời gian</dt><dd>${esc(dateTime(doc.when))}</dd></div><div><dt>${esc(routes[route].party)}</dt><dd>${esc(party(doc))}${doc.customerId||doc.supplierId?' · '+esc(doc.customerId||doc.supplierId):''}</dd></div>${ERP.documentPeople(doc).map(([label,name])=>`<div><dt>${esc(label)}</dt><dd>${esc(name)}</dd></div>`).join('')}${!sale&&window.AtinoDocuments?window.AtinoDocuments.stockPairs(doc,{movements:ownDocs()}).map(([label,value])=>`<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join(''):''}</dl>${renderProductGroups(doc,highlight)}${sale?`<div class="ae-sale-totals"><p><span>Tạm tính</span><strong>${cash(doc.gross??(doc.items||[]).reduce((sum,item)=>sum+item.qty*item.unitPrice,0))}</strong></p><p class="ae-grand-total"><span>Thực thu</span><strong>${cash(doc.total)}</strong></p><p><span>Thanh toán</span><span>${esc(doc.method||doc.note||'—')}</span></p>${doc.cashReceived!=null?`<p><span>Tiền khách đưa</span><strong>${cash(doc.cashReceived)}</strong></p><p><span>Tiền trả lại</span><strong>${cash(doc.change||0)}</strong></p>`:''}</div>`:''}`;

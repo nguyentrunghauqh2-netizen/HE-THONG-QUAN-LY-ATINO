@@ -1,5 +1,6 @@
 """ATINO v25 interface backed by the local ATINO SQL Server database."""
 
+import base64
 from collections import defaultdict, deque
 from contextlib import closing, contextmanager
 from datetime import datetime, timedelta
@@ -9,16 +10,15 @@ import json
 from pathlib import Path
 import re
 import sys
-from unicodedata import normalize
 from urllib.parse import urlsplit
-from uuid import UUID, uuid4
+from uuid import UUID
 
 ROOT = Path(__file__).resolve().parent
 CORE = ROOT.parent
 if not (CORE / "app.py").is_file():
     CORE = Path(r"D:\QUẢN LÝ ATINO\04_Website")
 sys.path[0:0] = [str(CORE), str(CORE / ".deps")]
-from flask import jsonify, request, send_from_directory, session
+from flask import Response, jsonify, request, send_from_directory, session
 from werkzeug.security import check_password_hash, generate_password_hash
 import app as core
 import db
@@ -35,7 +35,9 @@ SLOTS = {
 }
 
 VARIANTS = """
-SELECT b.MACTSP,b.MASP,b.SLTON,p.TENSP,p.LOAISP,p.GIABAN,p.DVT,p.ANHSP,m.TENMS,k.TENKC
+SELECT b.MACTSP,b.MASP,b.SLTON,p.TENSP,p.LOAISP,p.GIABAN,p.DVT,
+       CASE WHEN p.ANHTAI IS NULL THEN p.ANHSP ELSE CONCAT('/online-api/product-photo/',p.MASP,
+            '?v=',CONVERT(varchar(64),HASHBYTES('SHA2_256',p.ANHTAI),2)) END AS ANHSP,m.TENMS,k.TENKC
 FROM dbo.CHI_TIET_SAN_PHAM b JOIN dbo.SAN_PHAM p ON p.MASP=b.MASP
 JOIN dbo.MAU_SAC m ON m.MAMS=b.MAMS JOIN dbo.KICH_CO k ON k.MAKC=b.MAKC
 """
@@ -137,7 +139,7 @@ def snapshot(conn):
         staff.append(profile)
     names = {p["code"]: p["name"] for p in staff}
     invoice_headers = {r["mahd"]: r for r in rows(conn, """
-        SELECT h.MAHD,h.SOHOADON,h.DIEUCHINHTIENMAT,h.MAKH,k.SDT AS SDTKH
+        SELECT h.MAHD,h.SOHOADON,h.DIEUCHINHTIENMAT,h.NHATKYDIEUCHINH,h.MAKH,k.SDT AS SDTKH
         FROM dbo.HOA_DON h LEFT JOIN dbo.KHACH_HANG k ON k.MAKH=h.MAKH
     """)}
     invoice_numbers = {key: str(row["sohoadon"]) for key, row in invoice_headers.items()}
@@ -150,7 +152,8 @@ def snapshot(conn):
     exchange_numbers={r["mapdh"]: "PDH"+str(r["sophieudoi"]).zfill(5) for r in rows(conn,"SELECT MAPDH,SOPHIEUDOI FROM dbo.PHIEU_DOI_HANG")}
     documents = []
     for row in rows(conn, "SELECT * FROM dbo.VW_QUAN_LY ORDER BY THOIGIAN DESC"):
-        if row["trangthai"] != "HOAN_TAT":
+        voided = row["loaigiaodich"] == "BAN" and row["trangthai"] == "HUY"
+        if row["trangthai"] != "HOAN_TAT" and not voided:
             continue
         common = {"when": timestamp(row["thoigian"]), "employeeId": row["manv"],
                   "employeeName": names.get(row["manv"], ""), "shiftId": row["maca"],
@@ -159,6 +162,17 @@ def snapshot(conn):
                   "method": next((key for key, value in METHODS.items() if value == row["pttt"]), None)}
         if row["loaigiaodich"] == "BAN":
             items = sale_items[row["mahd"]]
+            if voided:
+                head = invoice_headers[row["mahd"]]
+                audit = next((entry for entry in json.loads(head["nhatkydieuchinh"] or "[]")
+                              if entry.get("action") == "void"), {})
+                documents.append({**common, "id": invoice_numbers[row["mahd"]], "legacyId": row["mahd"],
+                                  "type": "sale", "paymentStatus": "voided", "total": 0, "gross": 0,
+                                  "discount": 0, "items": [], "customerId": str(head["makh"] or ""),
+                                  "customerPhone": head["sdtkh"] or "",
+                                  "removedItems": [{**line, "reason": audit.get("reason", "")} for line in items],
+                                  "voidInfo": {key: audit.get(key) for key in ("at", "actorName", "reason")}})
+                continue
             gross = sum(line["lineTotal"] for line in items)
             adjustment = invoice_headers[row["mahd"]]["dieuchinhtienmat"] or 0
             subtotal = row["tongtien"] - adjustment
@@ -185,11 +199,11 @@ def snapshot(conn):
     stock_docs = {}
     for row in rows(conn, """
         SELECT N'receipt' AS Loai,p.MAPN AS Ma,p.MANV,p.NGAYTAO AS NgayTao,p.THOIGIANNHAP AS Luc,
-               d.MACTSP,d.SLTHUCNHAP AS SoLuong,d.SLTHEOPHIEU AS TheoPhieu,d.GHICHU,N'' AS LyDo
+               d.MACTSP,d.SLTHUCNHAP AS SoLuong,d.SLTHEOPHIEU AS TheoPhieu,d.GHICHU,N'' AS LyDo,d.GIANIEMYET AS DonGia
         FROM dbo.PHIEU_NHAP p JOIN dbo.CHI_TIET_PHIEU_NHAP d ON d.MAPN=p.MAPN
         WHERE p.TRANGTHAI=N'HOAN_TAT'
         UNION ALL
-        SELECT N'dispatch',p.MAPX,p.MANV,p.NGAYTAO,p.THOIGIANXUAT,d.MACTSP,d.SLXUAT,d.SLXUAT,d.GHICHU,p.LYDOXUAT
+        SELECT N'dispatch',p.MAPX,p.MANV,p.NGAYTAO,p.THOIGIANXUAT,d.MACTSP,d.SLXUAT,d.SLXUAT,d.GHICHU,p.LYDOXUAT,d.GIANIEMYET
         FROM dbo.PHIEU_XUAT p JOIN dbo.CHI_TIET_PHIEU_XUAT d ON d.MAPX=p.MAPX
         WHERE p.TRANGTHAI=N'HOAN_TAT'"""):
         code = row["ma"]
@@ -198,11 +212,14 @@ def snapshot(conn):
             "employeeName": names.get(row["manv"], ""), "when": timestamp(row["luc"]),
             "createdAt": timestamp(row["ngaytao"]), "confirmedAt": timestamp(row["luc"]),
             "supplierName": "Kho tổng", "destination": "Kho tổng", "reason": row["lydo"],
-            "receiptStatus": "complete", "costStatus": "pending", "items": []})
+            "receiptStatus": "complete", "items": []})
+        price_key = "sellingPrice" if doc["type"] == "receipt" else "unitPrice"
         doc["items"].append({"code": row["mactsp"], "qty": row["soluong"],
-                             "plannedQty": row["theophieu"], "note": row["ghichu"] or ""})
+                             "plannedQty": row["theophieu"], price_key: row["dongia"], "note": row["ghichu"] or ""})
     variants = {v["code"]: v for v in state["products"]}
     for doc in stock_docs.values():
+        if doc["type"] == "receipt" and all(line["sellingPrice"] is not None for line in doc["items"]):
+            doc["retailTotal"] = sum(line["qty"] * line["sellingPrice"] for line in doc["items"])
         for line in doc["items"]:
             variant = variants[line["code"]]
             line.update(name=variant["name"], size=variant["sizes"][0])
@@ -232,7 +249,7 @@ def request_lines(data, key, minimum=1):
     for row in lines:
         if not isinstance(row, dict):
             raise ValueError("Dòng hàng không hợp lệ.")
-        code = core.string(row, "code", maxlen=40).upper()
+        code = core.string(row, "code", maxlen=10).upper()
         size = core.string(row, "size", maxlen=40)
         qty = core.amount(row, "qty")
         if not minimum <= qty <= 100000 or code in result:
@@ -295,10 +312,8 @@ def customer_input(conn, data):
         return {"customerId": str(person["makh"]), "customerName": person["tenkh"], "customerPhone": person["sdt"]}
     name = core.string(data, "buyerName", required=False, maxlen=120)
     phone = core.string(data, "buyerPhone", required=False, maxlen=30)
-    if not name and not phone:
-        return {"customerId": "", "customerName": "Khách lẻ", "customerPhone": ""}
     if not name or not phone:
-        raise ValueError("Nhập đầy đủ tên và số điện thoại, hoặc chọn Khách vãng lai.")
+        raise ValueError("Chọn khách hàng hoặc nhập họ tên và số điện thoại của khách mới.")
     phone = re.sub(r"[\s.()-]", "", phone)
     if phone.startswith("+84"):
         phone = "0" + phone[3:]
@@ -371,7 +386,7 @@ def invoice_rows(conn, code):
 def exchanges_quote(conn, data):
     if data.get("condition") != "resellable":
         raise ValueError("Chỉ nhận hàng đủ điều kiện bán lại.")
-    code = core.string(data, "invoiceId", maxlen=40).upper()
+    code = core.string(data, "invoiceId", maxlen=10).upper()
     reason = core.string(data, "otherReason" if data.get("reason") == "other" else "reason", maxlen=400)
     head, sold = invoice_rows(conn, code)
     sold_by_code = defaultdict(list)
@@ -460,7 +475,11 @@ def exchanges_quote(conn, data):
 
 def shift_id(conn, data):
     current = session["user"]["manv"]
-    selected = core.string(data, "shiftSlot", required=False, maxlen=40)
+    selected = core.string(data, "shiftSlot", required=False, maxlen=10)
+    # Quản lý được phép bán/đổi hàng trực tiếp, không cần được phân ca.
+    # Nếu giao diện cũ còn gửi một ca, vẫn kiểm tra ca đó như bình thường.
+    if session["user"]["vaitro"] == "QUAN_LY" and not selected:
+        return None
     found = rows(conn, """
         SELECT c.MACA FROM dbo.CA_LAM_VIEC c JOIN dbo.NHAN_VIEN n ON n.MANV=?
         WHERE c.NGAYLAM=CONVERT(date,SYSDATETIME()) AND c.GIOCHOT IS NULL
@@ -484,36 +503,45 @@ def lock_request(conn, handle):
         raise ValueError("Giao dịch này đang được xử lý. Hãy thử lại.")
 
 
+DOCUMENT_KEYS = {
+    "sale": ("HOA_DON", "MAHD", "HD"), "exchange": ("PHIEU_DOI_HANG", "MAPDH", "DH"),
+    "receipt": ("PHIEU_NHAP", "MAPN", "PN"), "dispatch": ("PHIEU_XUAT", "MAPX", "PX"),
+}
+
+
+def next_code(cursor, prefix):
+    number = cursor.execute("SELECT NEXT VALUE FOR dbo.SEQ_ATINO_MA").fetchone()[0]
+    return f"{prefix}{number:07d}"
+
+
 def document_request(conn, data, kind):
     key = core.string(data, "requestId", maxlen=60)
     try:
-        request_id = UUID(key.removeprefix(kind + "-"))
+        handle = UUID(key.removeprefix(kind + "-")).hex.upper()
     except ValueError as error:
         raise ValueError("Mã yêu cầu lưu không hợp lệ.") from error
-    # Reserve the stable request key in the document's primary key. The digest also
-    # detects mismatched retries without adding a table or exposing input data.
-    prefix = {"sale": "OWB", "exchange": "OWD", "receipt": "OWN", "dispatch": "OWX"}[kind]
-    handle = prefix + request_id.hex[:24].upper()
+    table, column, prefix = DOCUMENT_KEYS[kind]
     payload = {k: v for k, v in data.items() if k != "requestId"}
     payload["staff"] = session["user"]["manv"]
     content = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-    document_id = handle + sha256(content.encode()).hexdigest()[:13].upper()
-    lock_request(conn, handle)
-    if kind in {"sale", "exchange"}:
-        existing = rows(conn, """
-            SELECT COALESCE(MAPDH,MAHD) AS ID,TONGTIEN
-            FROM dbo.VW_QUAN_LY
-            WHERE LOAIGIAODICH=? AND COALESCE(MAPDH,MAHD) LIKE ? AND TRANGTHAI=N'HOAN_TAT'""",
-            "BAN" if kind == "sale" else "DOI", handle + "%")
-    elif kind == "receipt":
-        existing = rows(conn, "SELECT MAPN AS ID FROM dbo.PHIEU_NHAP WHERE MAPN LIKE ? AND TRANGTHAI=N'HOAN_TAT'",
-                        handle + "%")
-    else:
-        existing = rows(conn, "SELECT MAPX AS ID FROM dbo.PHIEU_XUAT WHERE MAPX LIKE ? AND TRANGTHAI=N'HOAN_TAT'",
-                        handle + "%")
-    if existing and existing[0]["id"] != document_id:
-        raise ValueError("Mã yêu cầu đã dùng với nội dung khác. Hãy mở giao dịch mới.")
-    return document_id, existing[0] if existing else None
+    digest = sha256(content.encode()).hexdigest().upper()
+    lock_request(conn, kind + ":" + handle)
+    # Legacy receipts encoded the first 24 request digits and 13 digest digits in their old key.
+    found = rows(conn, f"SELECT {column} AS id,BAMYEUCAU FROM dbo.{table} WHERE KHOAYEUCAU IN (?,?)",
+                 handle, handle[:24])
+    if found:
+        existing = found[0]
+        if not existing["bamyeucau"] or not digest.startswith(existing["bamyeucau"]):
+            raise ValueError("Mã yêu cầu đã dùng với nội dung khác. Hãy mở giao dịch mới.")
+        if kind in ("sale","exchange"):
+            existing["tongtien"] = rows(conn, """SELECT TONGTIEN FROM dbo.VW_QUAN_LY
+                WHERE LOAIGIAODICH=? AND COALESCE(MAPDH,MAHD)=?""",
+                "BAN" if kind=="sale" else "DOI", existing["id"])[0]["tongtien"]
+        return existing["id"], existing
+    cursor = conn.cursor()
+    cursor.execute("EXEC sys.sp_set_session_context @key=N'ATINO_REQUEST', @value=?", handle)
+    cursor.execute("EXEC sys.sp_set_session_context @key=N'ATINO_DIGEST', @value=?", digest)
+    return next_code(cursor, prefix), None
 
 
 def trade(data, kind):
@@ -603,6 +631,11 @@ def stock_quote(conn, data, kind, require_reason=False):
         line = {"mactsp": code, "ghichu": line_note or None}
         view = {"code": code, "name": row["tensp"], "size": size, "qty": qty, "note": line_note}
         if receipt:
+            if "unitPrice" in entry and "sellingPrice" not in entry:
+                raise ValueError("Tải lại phiếu nhập để dùng giá bán niêm yết.")
+            price = core.amount(entry, "sellingPrice") if "sellingPrice" in entry else row["giaban"]
+            if price is None or not 1 <= price <= 1_000_000_000:
+                raise ValueError("Giá bán niêm yết phải từ 1 đến 1.000.000.000 đồng.")
             planned = core.amount(entry, "plannedQty", nullable=True)
             if planned is None:
                 planned = qty
@@ -611,9 +644,14 @@ def stock_quote(conn, data, kind, require_reason=False):
             line.update(sltheophieu=planned, slthucnhap=qty)
             view["plannedQty"] = planned
         else:
+            price = row["giaban"]
+            expected = core.amount(entry, "unitPrice", nullable=True)
+            if expected is not None and expected != price:
+                raise ValueError(f"Giá niêm yết của {code} đã thay đổi. Tải lại sản phẩm trước khi xuất kho.")
             if qty > row["slton"]:
                 raise ValueError(f"{code} chỉ còn {row['slton']} chiếc, không đủ để xuất.")
             line["slxuat"] = qty
+        line["dongia"] = view["sellingPrice" if receipt else "unitPrice"] = price
         items.append(view)
         document.append(line)
     return {"items": items, "reason": reason, "source": "Kho tổng", "destination": "Kho tổng"}, document
@@ -628,7 +666,7 @@ def stock_trade(data, kind):
         quote, document = stock_quote(conn, data, kind, require_reason=True)
         who = session["user"]["manv"]
         if receipt:
-            supplier_code = core.string(data, "supplierCode", required=False, maxlen=40)
+            supplier_code = core.string(data, "supplierCode", required=False, maxlen=10)
             if supplier_code:
                 document_id = supplier_code.upper()
                 reserved = ("OWB", "OWD", "OWN", "OWX")
@@ -638,7 +676,7 @@ def stock_trade(data, kind):
                 found = rows(conn, "SELECT MAPN,MANV,TRANGTHAI FROM dbo.PHIEU_NHAP WITH (UPDLOCK,HOLDLOCK) WHERE MAPN=?",
                              document_id)
                 if found:
-                    fields = "SELECT MACTSP,SLTHEOPHIEU,SLTHUCNHAP,GHICHU FROM dbo.CHI_TIET_PHIEU_NHAP WHERE MAPN=?"
+                    fields = "SELECT MACTSP,SLTHEOPHIEU,SLTHUCNHAP,GHICHU,GIANIEMYET AS DonGia FROM dbo.CHI_TIET_PHIEU_NHAP WHERE MAPN=?"
                     recorded = rows(conn, fields, document_id)
                     sort_by_code = lambda parts: sorted(parts, key=lambda item: item["mactsp"])
                     if (found[0]["trangthai"] == "HOAN_TAT" and found[0]["manv"] == who
@@ -653,6 +691,14 @@ def stock_trade(data, kind):
                           who, quote["reason"], json.dumps(document, ensure_ascii=False), document_id)
         if not result or result[0]["machungtu"] != document_id:
             raise ValueError("SQL Server không xác nhận được mã phiếu.")
+        table, key = ("CHI_TIET_PHIEU_NHAP", "MAPN") if receipt else ("CHI_TIET_PHIEU_XUAT", "MAPX")
+        priced = rows(conn, f"""
+            UPDATE d SET GIANIEMYET=p.dongia OUTPUT inserted.MACTSP
+            FROM dbo.{table} d JOIN OPENJSON(?)
+            WITH (mactsp nvarchar(10), dongia bigint) p ON p.mactsp=d.MACTSP
+            WHERE d.{key}=?""", json.dumps(document,ensure_ascii=False),document_id)
+        if len(priced) != len(document):
+            raise ValueError("Chưa ghi nhận đủ đơn giá cho các dòng phiếu kho.")
         return {"id": document_id, "replayed": False}
 
 
@@ -661,7 +707,7 @@ def lookup_code(conn, cursor, table, key, name_field, label, prefix):
     found = rows(conn, query, label)
     if found:
         return found[0]["code"]
-    code = prefix + uuid4().hex.upper()
+    code = next_code(cursor, prefix)
     cursor.execute(f"INSERT dbo.{table}({key},{name_field}) VALUES(?,?)", code, label)
     return code
 
@@ -674,21 +720,43 @@ def safe_image(raw):
     return raw
 
 
-PRODUCT_SIZES = {"S", "M", "L", "XL", "2XL", "3XL"}
+def uploaded_photo(data):
+    value = core.string(data, "uploadedPhoto", maxlen=360000)
+    header, _, encoded = value.partition(",")
+    if header != "data:image/webp;base64":
+        raise ValueError("Định dạng ảnh sản phẩm không hợp lệ.")
+    photo = base64.b64decode(encoded, validate=True)
+    if (len(photo) < 20 or photo[:4] != b"RIFF" or photo[8:12] != b"WEBP"
+            or photo[12:16] not in (b"VP8 ", b"VP8L", b"VP8X")
+            or int.from_bytes(photo[4:8], "little") + 8 != len(photo)):
+        raise ValueError("Ảnh sản phẩm bị lỗi.")
+    return photo
 
 
-def single_size_category(category):
-    plain = normalize("NFKD", category.lower().replace("đ", "d")).encode("ascii", "ignore").decode("ascii").strip()
-    return not re.match(r"(?:ao|quan|bo|vay|dam)\b", plain)
+@app.get("/online-api/product-photo/<code>")
+@core.login_required
+def online_product_photo(code):
+    with closing(db.connect()) as conn:
+        found = conn.cursor().execute("SELECT ANHTAI FROM dbo.SAN_PHAM WHERE MASP=?", code).fetchone()
+    if not found or not found[0]:
+        return "", 404
+    return Response(bytes(found[0]), mimetype="image/webp",
+                    headers={"Cache-Control":"private, no-cache","X-Content-Type-Options":"nosniff"})
 
 
 @app.post("/online-api/product")
 @core.manager_required
 def online_product():
     data = core.payload()
-    code = core.string(data, "code", required=False, maxlen=40)
-    model = core.string(data, "modelCode", required=False, maxlen=40)
-    color = core.string(data, "color", maxlen=80)
+    code = core.string(data, "code", required=False, maxlen=10)
+    model = core.string(data, "modelCode", required=False, maxlen=10)
+    raw_colors = data.get("colors", [data.get("color")])
+    if not isinstance(raw_colors, list) or not 1 <= len(raw_colors) <= 30 or (code and len(raw_colors) != 1):
+        raise ValueError("Chọn từ 1 đến 30 màu cho mẫu sản phẩm.")
+    colors = [core.string({"color": value}, "color", maxlen=80) for value in raw_colors]
+    if len({color.casefold() for color in colors}) != len(colors):
+        raise ValueError("Màu bị trùng.")
+    color = colors[0]
     raw_sizes = data.get("sizes")
     if raw_sizes is None:
         raw_sizes = [data.get("size")]
@@ -715,20 +783,8 @@ def online_product():
         if model and not previous:
             raise ValueError("Mẫu gốc không tồn tại.")
 
-        category = core.string(data, "category", maxlen=80) if not model or code else previous[0]["loaisp"]
-        same_variant_size = current and previous[0]["loaisp"] == category and sizes == [current["tenkc"]]
-        if not same_variant_size:
-            if single_size_category(category) and sizes != ["Freesize"]:
-                raise ValueError("Danh mục phụ kiện chỉ dùng Freesize.")
-            if not single_size_category(category) and any(size not in PRODUCT_SIZES for size in sizes):
-                raise ValueError("Chọn kích cỡ S, M, L, XL, 2XL hoặc 3XL.")
-        if code and single_size_category(category) and previous[0]["loaisp"] != category and rows(conn, """
-            SELECT TOP (1) v.MACTSP FROM dbo.CHI_TIET_SAN_PHAM v JOIN dbo.KICH_CO k ON k.MAKC=v.MAKC
-            WHERE v.MASP=? AND v.MACTSP<>? AND LOWER(REPLACE(k.TENKC,N' ',N''))<>N'freesize'
-        """, model, code):
-            raise ValueError("Mẫu còn kích cỡ khác Freesize nên chưa thể chuyển sang danh mục này.")
-
-        if not model or code:
+        if not model or code or data.get("updateModelDetails") is True:
+            category = core.string(data, "category", maxlen=80)
             name = core.string(data, "name", maxlen=160)
             unit = core.string(data, "unit", required=False, maxlen=30) or (previous[0]["dvt"] if previous else "Chiếc")
             price = core.amount(data, "price")
@@ -749,10 +805,12 @@ def online_product():
                 cursor.execute("UPDATE dbo.SAN_PHAM SET TENSP=?,LOAISP=?,GIABAN=?,DVT=?,ANHSP=? WHERE MASP=?",
                                name, category, price, unit, image, model)
             else:
-                model = "SP-" + uuid4().hex.upper()
+                model = next_code(cursor, "SP")
                 cursor.execute("INSERT dbo.SAN_PHAM(MASP,TENSP,LOAISP,GIABAN,DVT,ANHSP) VALUES(?,?,?,?,?,?)",
                                model, name, category, price, unit, image)
 
+        if "uploadedPhoto" in data:
+            cursor.execute("UPDATE dbo.SAN_PHAM SET ANHTAI=? WHERE MASP=?", uploaded_photo(data), model)
         if current and (current["tenms"], current["tenkc"]) != (color, sizes[0]):
             if rows(conn, """
                 SELECT SLTON FROM dbo.CHI_TIET_SAN_PHAM v WHERE v.MACTSP=? AND (
@@ -764,25 +822,26 @@ def online_product():
                 )""", code):
                 raise ValueError("Biến thể đã có tồn hoặc chứng từ. Hãy tạo biến thể mới cho màu hoặc kích cỡ khác.")
         codes = []
-        for size in sizes:
-            if current and (current["tenms"], current["tenkc"]) == (color, size):
-                codes.append(code)
-                continue
-            color_code = lookup_code(conn, cursor, "MAU_SAC", "MAMS", "TENMS", color, "MS-")
-            size_code = lookup_code(conn, cursor, "KICH_CO", "MAKC", "TENKC", size, "KC-")
-            if rows(conn, """
-                SELECT MACTSP FROM dbo.CHI_TIET_SAN_PHAM
-                WHERE MASP=? AND MAMS=? AND MAKC=? AND MACTSP<>?""",
-                    model, color_code, size_code, code or ""):
-                raise ValueError("Mẫu đã có biến thể màu và kích cỡ này.")
-            if code:
-                cursor.execute("UPDATE dbo.CHI_TIET_SAN_PHAM SET MAMS=?,MAKC=? WHERE MACTSP=?", color_code, size_code, code)
-                codes.append(code)
-            else:
-                variant_code = "BT-" + uuid4().hex.upper()
-                cursor.execute("INSERT dbo.CHI_TIET_SAN_PHAM(MACTSP,MASP,MAMS,MAKC) VALUES(?,?,?,?)",
-                               variant_code, model, color_code, size_code)
-                codes.append(variant_code)
+        for color in colors:
+            for size in sizes:
+                if current and (current["tenms"], current["tenkc"]) == (color, size):
+                    codes.append(code)
+                    continue
+                color_code = lookup_code(conn, cursor, "MAU_SAC", "MAMS", "TENMS", color, "MS")
+                size_code = lookup_code(conn, cursor, "KICH_CO", "MAKC", "TENKC", size, "KC")
+                if rows(conn, """
+                    SELECT MACTSP FROM dbo.CHI_TIET_SAN_PHAM
+                    WHERE MASP=? AND MAMS=? AND MAKC=? AND MACTSP<>?""",
+                        model, color_code, size_code, code or ""):
+                    raise ValueError("Mẫu đã có biến thể màu và kích cỡ này.")
+                if code:
+                    cursor.execute("UPDATE dbo.CHI_TIET_SAN_PHAM SET MAMS=?,MAKC=? WHERE MACTSP=?", color_code, size_code, code)
+                    codes.append(code)
+                else:
+                    variant_code = next_code(cursor, "BT")
+                    cursor.execute("INSERT dbo.CHI_TIET_SAN_PHAM(MACTSP,MASP,MAMS,MAKC) VALUES(?,?,?,?)",
+                                   variant_code, model, color_code, size_code)
+                    codes.append(variant_code)
     return jsonify(id=codes[0], ids=codes)
 
 
@@ -794,7 +853,7 @@ def promotion_details(data):
     for row in items:
         if not isinstance(row, dict):
             raise ValueError("Dòng khuyến mãi không hợp lệ.")
-        product_code = core.string(row, "productCode", maxlen=40).upper()
+        product_code = core.string(row, "productCode", maxlen=10).upper()
         raw_percent = str(row.get("percent", "")).strip()
         if not re.fullmatch(r"[0-9]{1,3}(?:\.[0-9]{1,2})?", raw_percent):
             raise ValueError("Tỷ lệ giảm cần từ 0 đến 100 với tối đa hai chữ số thập phân.")
@@ -809,7 +868,7 @@ def promotion_details(data):
 @core.manager_required
 def online_promotion():
     data = core.payload()
-    code = core.string(data, "id", required=False, maxlen=40)
+    code = core.string(data, "id", required=False, maxlen=10)
     name = core.string(data, "name", maxlen=160)
     start = str(core.date_ymd(core.string(data, "startDate", maxlen=10)))
     end = str(core.date_ymd(core.string(data, "endDate", maxlen=10)))
@@ -834,7 +893,7 @@ def online_promotion():
             cursor.execute("UPDATE dbo.KHUYEN_MAI SET TENKM=?,NGAYBD=?,NGAYKT=? WHERE MAKM=?", name, start, end, code)
             cursor.execute("DELETE dbo.CHI_TIET_KHUYEN_MAI WHERE MAKM=?", code)
         else:
-            code = "KM-" + uuid4().hex.upper()
+            code = next_code(cursor, "KM")
             cursor.execute("INSERT dbo.KHUYEN_MAI(MAKM,TENKM,NGAYBD,NGAYKT) VALUES(?,?,?,?)", code, name, start, end)
         for product_code, percent in details.items():
             if not rows(conn, "SELECT MASP FROM dbo.SAN_PHAM WHERE MASP=?", product_code):
@@ -881,7 +940,7 @@ def sale_number(conn, code):
 @core.manager_required
 def invoice_customer():
     data = core.payload()
-    code = core.string(data, "id", maxlen=40)
+    code = core.string(data, "id", maxlen=10)
     with write_connection() as (conn, cursor):
         customer = save_customer(conn, customer_input(conn, data))
         cursor.execute("UPDATE dbo.HOA_DON SET MAKH=TRY_CONVERT(bigint,?) WHERE MAHD=? AND TRANGTHAI=N'HOAN_TAT'",
@@ -896,24 +955,34 @@ def correction_document(conn, code, *, lock=False):
     if not found:
         raise ValueError("Không tìm thấy hóa đơn bán đã thanh toán.")
     hint = "WITH (UPDLOCK,HOLDLOCK)" if lock else ""
-    shift = rows(conn, f"""
-        SELECT MACA,GIOCHOT,TIENMATTHUCTE,TIENCKTHUCTE FROM dbo.CA_LAM_VIEC {hint} WHERE MACA=?
-    """, found[0]["maca"])[0]
-    head = rows(conn, f"""
+    shift_code = found[0]["maca"]
+    shift = None
+    if shift_code is not None:
+        matching_shifts = rows(conn, f"""
+            SELECT MACA,GIOCHOT,TIENMATTHUCTE,TIENCKTHUCTE FROM dbo.CA_LAM_VIEC {hint} WHERE MACA=?
+        """, shift_code)
+        if not matching_shifts:
+            raise ValueError("Không tìm thấy ca làm của hóa đơn.")
+        shift = matching_shifts[0]
+    heads = rows(conn, f"""
         SELECT h.THOIGIANLAP,k.TENKH,h.PTTT,h.TIENKHACHDUA,h.NHATKYDIEUCHINH,h.DIEUCHINHTIENMAT,h.MAKH,k.SDT AS SDTKH
         FROM dbo.HOA_DON h {hint} LEFT JOIN dbo.KHACH_HANG k ON k.MAKH=h.MAKH
         WHERE h.MAHD=? AND h.TRANGTHAI=N'HOAN_TAT'
-    """, code)[0]
+          AND (h.MACA=? OR (h.MACA IS NULL AND ? IS NULL))
+    """, code, shift_code, shift_code)
+    if not heads:
+        raise ValueError("Hóa đơn vừa thay đổi. Hãy mở lại để chỉnh sửa.")
+    head = heads[0]
     lines = rows(conn, SALE_LINES + " WHERE MAHD=? ORDER BY MACTHD", code)
     linked = bool(rows(conn, "SELECT TOP (1) MAPDH FROM dbo.PHIEU_DOI_HANG WHERE MAHD=?", code))
     distinct = len({line["mactsp"] for line in lines}) == len(lines)
     note = ("Hóa đơn đã có phiếu đổi trả. Các mặt hàng được giữ theo hóa đơn gốc." if linked else
             "Các dòng trùng mã được giữ theo hóa đơn gốc." if not distinct else "")
     closed_shift = None
-    if shift["giochot"]:
+    if shift and shift["giochot"]:
         closed_shift = {**reconciliation_totals(conn, shift["maca"]), "closedAt": timestamp(shift["giochot"]),
                         "cashActual": shift["tienmatthucte"], "bankActual": shift["tienckthucte"]}
-    revision = sha256(json.dumps([head, lines, linked, closed_shift], sort_keys=True).encode()).hexdigest()
+    revision = sha256(json.dumps([head, lines, linked, shift_code, closed_shift], sort_keys=True).encode()).hexdigest()
     return head, lines, shift, {"revision": revision, "canChangeItems": not linked and distinct,
                                 "closedShift": closed_shift, "note": note}
 
@@ -972,13 +1041,13 @@ def apply_line_correction(cursor, code, previous, detail):
         elif row is None:
             cursor.execute("""
                 INSERT dbo.CHI_TIET_HOA_DON(MACTHD,MAHD,MACTSP,MAKM,SOLUONG,DONGIABANTHUCTE) VALUES(?,?,?,?,?,?)
-            """, "CTH-" + uuid4().hex.upper(), code, product_code, promo, qty, price)
+            """, next_code(cursor, "CTH"), code, product_code, promo, qty, price)
     if not deltas:
         return
     cursor.execute("""
         UPDATE b SET SLTON=b.SLTON+d.qty
         FROM dbo.CHI_TIET_SAN_PHAM b JOIN OPENJSON(?)
-        WITH (code nvarchar(40) '$.code',qty int '$.qty') d ON b.MACTSP=d.code
+        WITH (code nvarchar(10) '$.code',qty int '$.qty') d ON b.MACTSP=d.code
         WHERE b.SLTON+d.qty>=0
     """, json.dumps(deltas))
     if cursor.rowcount != len(deltas):
@@ -1037,18 +1106,65 @@ def save_closed_correction(conn, cursor, code, shift, head, original, before, re
         raise ValueError("Số liệu chốt ca không khớp. Hãy đối chiếu lại.")
 
 
+def void_invoice_quote(head, original, access):
+    if not access["canChangeItems"]:
+        raise ValueError(access["note"])
+    previous_total = sum(row["thanhtien"] for row in original) + (head["dieuchinhtienmat"] or 0)
+    result = {"void": True, "total": 0, "previousTotal": previous_total,
+              "quantity": sum(row["soluong"] for row in original)}
+    if before := access["closedShift"]:
+        closing = dict(before)
+        key = "cash" if head["pttt"] == "TIEN_MAT" else "bank"
+        closing[key] -= previous_total
+        result["closing"] = closing
+    return result
+
+
+def save_void_invoice(conn, cursor, code, shift, head, access, result, data):
+    reason = core.string(data, "reason", maxlen=400)
+    actual = None
+    if access["closedShift"]:
+        actual = {"cashActual": core.amount(data, "shiftCashActual"), "bankActual": core.amount(data, "shiftBankActual")}
+    user = session["user"]
+    history = json.loads(head["nhatkydieuchinh"] or "[]")
+    history.insert(0, {
+        "action": "void", "at": timestamp(require_database(conn)["baygio"]), "actor": user["manv"],
+        "actorName": user.get("tennv") or user["manv"], "reason": reason,
+        "before": {"total": result["previousTotal"], "closing": access["closedShift"]},
+        "after": {"total": 0, "closing": {**result["closing"], **actual} if actual is not None else None},
+    })
+    cursor.execute("EXEC sys.sp_set_session_context @key=N'ATINO_HOA_DON_HUY', @value=?", user["manv"])
+    try:
+        cursor.execute(
+            "UPDATE dbo.HOA_DON SET TRANGTHAI=N'HUY',NHATKYDIEUCHINH=? WHERE MAHD=? AND TRANGTHAI=N'HOAN_TAT'",
+            json.dumps(history, ensure_ascii=False), code)
+        if cursor.rowcount != 1:
+            raise ValueError("Hóa đơn vừa thay đổi. Hãy mở lại để kiểm tra.")
+    finally:
+        cursor.execute("EXEC sys.sp_set_session_context @key=N'ATINO_HOA_DON_HUY', @value=NULL")
+    if actual is not None:
+        cursor.execute("""
+            UPDATE dbo.CA_LAM_VIEC SET TIENMATTHUCTE=?,TIENCKTHUCTE=? WHERE MACA=? AND GIOCHOT=?
+        """, actual["cashActual"], actual["bankActual"], shift["maca"], shift["giochot"])
+        if cursor.rowcount != 1 or reconciliation_totals(conn, shift["maca"]) != {key: result["closing"][key] for key in ("cash", "bank")}:
+            raise ValueError("Số liệu chốt ca không khớp. Hãy đối chiếu lại.")
+
+
 @app.post("/online-api/invoice/<code>/correction/<action>")
 @core.manager_required
 def invoice_correction(code, action):
     if action not in {"quote", "save"}:
         return core.fail("Thao tác không hỗ trợ.", 404)
     data = core.payload()
+    voiding = data.get("lines") == []
     if action == "quote":
         with closing(db.connect()) as conn:
             check_database(conn)
             head, original, _, access = correction_document(conn, sale_key(conn, code))
             if access["revision"] != data.get("revision"):
                 return core.fail("Hóa đơn hoặc ca làm đã thay đổi. Hãy mở lại hóa đơn.", 409)
+            if voiding:
+                return jsonify(void_invoice_quote(head, original, access))
             if access["closedShift"]:
                 core.string(data, "reason", maxlen=400)
             result, _, _, _ = correction_quote(conn, data, head, original, access)
@@ -1059,6 +1175,12 @@ def invoice_correction(code, action):
         head, original, shift, access = correction_document(conn, key, lock=True)
         if access["revision"] != data.get("revision"):
             return core.fail("Hóa đơn hoặc ca làm đã thay đổi. Hãy mở lại hóa đơn.", 409)
+        if voiding:
+            if data.get("confirmVoid") is not True or expected != 0:
+                return core.fail("Hãy kiểm tra và xác nhận hủy hóa đơn.", 400)
+            result = void_invoice_quote(head, original, access)
+            save_void_invoice(conn, cursor, key, shift, head, access, result, data)
+            return jsonify(id=code, total=0, voided=True)
         result, detail, method, buyer = correction_quote(conn, data, head, original, access)
         if expected != result["total"]:
             return core.fail("Số tiền vừa thay đổi. Hãy kiểm tra lại hóa đơn.", 409)
@@ -1223,7 +1345,7 @@ def online_roster():
                 kind = next((k for k, v in SLOTS.items() if v[0] == slot), None)
                 if not kind:
                     raise ValueError("Loại ca không hợp lệ.")
-                employee = core.string(change, "code", maxlen=40)
+                employee = core.string(change, "code", maxlen=10)
                 found = rows(conn, """
                     SELECT MACA,GIOCHOT FROM dbo.CA_LAM_VIEC WITH (UPDLOCK,HOLDLOCK)
                     WHERE NGAYLAM=? AND LOAICA=?""", date, kind)
@@ -1231,7 +1353,7 @@ def online_roster():
                     raise ValueError("Ca đã chốt. Không thể sửa phân công.")
                 if not found and not change["working"]:
                     continue
-                code = found[0]["maca"] if found else "CA-" + uuid4().hex[:20].upper()
+                code = found[0]["maca"] if found else next_code(cursor, "CA")
                 if not found:
                     cursor.execute("INSERT dbo.CA_LAM_VIEC(MACA,NGAYLAM,LOAICA) VALUES(?,?,?)", code, date, kind)
                 if change["working"]:

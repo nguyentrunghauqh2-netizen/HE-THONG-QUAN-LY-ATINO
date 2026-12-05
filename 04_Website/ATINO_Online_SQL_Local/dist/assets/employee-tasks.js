@@ -94,7 +94,7 @@
       row.className='ae-task-line';
       row.innerHTML='<label>Mẫu và màu<select class="field" data-product required><option value="">Chọn sản phẩm</option>' +
         window.AtinoProductGroups.groups(data.products,false).map(product => '<option value="' + e(product.code) + '">' +
-          e([product.modelCode||product.code,product.name].filter(Boolean).join(' · ')) + '</option>').join('') +
+          e(product.name) + '</option>').join('') +
         '</select><span class="ae-color-choice" hidden>Màu<select class="field" data-color aria-label="Màu sắc"></select></span></label><label>Size<select class="field" data-size required></select></label>' +
         '<label>Số lượng<input class="field" data-qty type="number" required min="1" max="100000" step="1" value="1"></label>' +
         '<button type="button" class="ae-btn secondary" data-remove>Xóa dòng</button>';

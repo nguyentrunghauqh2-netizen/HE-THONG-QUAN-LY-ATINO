@@ -70,9 +70,27 @@
     const ids=new Set(activeShifts.map(s=>s.employeeId));
     return M.data.staff.filter(p=>p.active!==false && ids.has(p.code));
   }
-  function dayStaff(slot){
-    const ids=new Set(arr(M.data,'shifts').filter(s=>s.date===ui.workDate && (!slot || E.matchesSlot(s,slot))).map(s=>s.employeeId));
+  function dayStaff(slot,date=ui.workDate){
+    const ids=new Set(arr(M.data,'shifts').filter(s=>s.date===date && (!slot || E.matchesSlot(s,slot))).map(s=>s.employeeId));
     return M.data.staff.filter(p=>ids.has(p.code));
+  }
+  function lookupRoster(){
+    M.dialog({title:'Tra cứu ca làm',body:field('Ngày làm việc','lookupDate',ui.workDate || M.today(),'required','date')+
+      '<div data-roster-results aria-live="polite"></div>',onOpen(form){
+      const input=form.elements.lookupDate;
+      const render=()=>{
+        const date=input.value;
+        const slots=[...E.workSlots];
+        const evening=arr(M.data,'shifts').find(s=>s.date===date && s.slot==='evening');
+        if(evening)slots.push({key:'evening',name:'Ca tối',start:evening.start,end:evening.end});
+        form.querySelector('[data-roster-results]').innerHTML=date?slots.map(slot=>{
+          const staff=dayStaff(slot,date);
+          return '<section class="am-roster-result"><h3>'+esc(slot.name)+' <small>'+esc(slot.start)+'–'+esc(slot.end)+'</small></h3>'+
+            (staff.length?'<ul>'+staff.map(p=>'<li>'+esc(p.name)+' <small>· '+esc(p.code)+'</small></li>').join('')+'</ul>':'<p>Chưa phân công</p>')+'</section>';
+        }).join(''):M.empty('Chọn ngày làm việc');
+      };
+      input.addEventListener('input',render);render();
+    }});
   }
   function editRoster(){
     const date=ui.workDate;
@@ -109,6 +127,7 @@
       row.date === date && row.status === 'assigned' && (manager || row.employeeId === code));
   };
   M.shiftField = function(date, shifts, code) {
+    if (M.data?.user?.role === 'manager' && M.data.user.code === code) return '';
     const labels = {morning:'Ca sáng', afternoon:'Ca chiều', evening:'Ca tối'};
     const active = M.tradeShifts(date, shifts, code);
     if (!active.length) return '<p class="op-help">'+(M.data?.user?.role === 'manager' ?
@@ -179,7 +198,7 @@
     ui.workDate ||= M.today();
     const people=staffFiltered();
     const statuses=[['all','Tất cả trạng thái'],['active','Đang hoạt động'],['inactive','Đã khóa']];
-    return `<div class="am-stat-grid amp-employee-stats">${stat('working','Đang trong ca',workingNow().length)}${stat('employees','Tổng nhân viên',M.data.staff.length)}</div>
+    return `<div class="am-stat-grid amp-employee-stats">${stat('working','Đang trong ca',workingNow().length)}${stat('employees','Tổng nhân viên',M.data.staff.length)}<button type="button" class="am-stat am-overview-card am-roster-lookup" data-roster-lookup aria-haspopup="dialog"><span class="am-stat-top"><span>Tra cứu ca làm</span></span><span>${M.icon('calendar')} Xem theo ngày</span></button></div>
       <section class="am-panel"><div class="am-panel-head">
        <div class="am-list-title"><h2>Danh sách nhân viên</h2><span class="am-muted" data-staff-count role="status">${people.length} nhân viên</span></div>
        <div class="am-actions"><button class="am-btn secondary" type="button" data-roster>Phân ca</button>
@@ -202,6 +221,7 @@
     root.onclick=e=>{
       const b=e.target.closest('button');if(!b)return;
       if(b.dataset.figure)peopleFigure(b);
+      if(b.hasAttribute('data-roster-lookup'))lookupRoster();
       if(b.dataset.profile)M.showEmployeeProfile(b.dataset.profile);
       if(b.hasAttribute('data-roster'))editRoster();
       if (b.hasAttribute('data-close-shift')) {

@@ -130,6 +130,8 @@ body.employee-active :is(#receipt-review,#payment-dialog,#labels-dialog){font-fa
 body.employee-active :is(#receipt-review,#payment-dialog) .heading{font-size:1.25rem;line-height:1.5;letter-spacing:0;color:#25385e}
 body.employee-active :is(#receipt-review,#payment-dialog) :is(th,td){padding:12px 10px;font-size:.875rem}
 body.employee-active :is(#receipt-review,#payment-dialog) :is(.primary,.secondary,.field){border-radius:8px;font-size:.9375rem;min-height:42px}
+#payment-dialog .ae-cash-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.75rem}
+#payment-dialog #checkout-change{background:#f4f7fb;color:#253b55;font-weight:650;font-variant-numeric:tabular-nums}
 @media(min-width:1500px){#employee-app .ae-main{padding-top:36px}}
 @media(max-width:1250px){#employee-app #transaction-lines>.movement{grid-template-columns:minmax(210px,1.8fr) minmax(100px,.9fr) minmax(85px,.7fr)}#employee-app .line-price{grid-column:auto}#employee-app .ae-main{padding:26px 24px}#employee-app .ae-topbar{padding:16px 24px}#employee-app .ae-summary{gap:18px;padding:18px}#employee-app .ae-summary>div+div{padding-left:18px}}
 @media(max-width:1000px){#employee-app .ae-sidebar{width:222px;padding-inline:14px}#employee-app .ae-workspace{margin-left:222px}#employee-app .ae-summary{grid-template-columns:1fr 1fr}#employee-app .ae-summary :is(.ae-summary-context,.ae-shift-summary){grid-column:1/-1;border-left:0;border-top:1px solid var(--ae-border);padding:14px 0 0}#employee-app .ae-date{display:none}#employee-app .ae-account>div{display:none}#employee-app #transaction-lines>.movement{grid-template-columns:1fr 1fr}#employee-app #transaction-lines>.movement>.space-y-2>label{grid-column:1/-1}#employee-app .line-price{grid-column:auto}}
@@ -264,12 +266,14 @@ body.employee-active :is(#receipt-review,#payment-dialog) :is(.primary,.secondar
     --ae-line-columns:minmax(12rem,2.4fr) minmax(5rem,.85fr) minmax(4.8rem,.7fr) minmax(10rem,1.4fr) 2.25rem;
     gap:0; margin-top:-10px; border:1px solid var(--ae-border); border-top:0; border-radius:0 0 8px 8px;
   }
+  #employee-app:is([data-ae-screen="receipt"],[data-ae-screen="transfer"]) :is(#transaction-lines,.ae-line-head) {
+    --ae-line-columns:minmax(8rem,2fr) minmax(4rem,.8fr) minmax(4rem,.7fr) minmax(6rem,1fr) minmax(6rem,1fr) minmax(6rem,1.2fr) 2.25rem;
+  }
+  #employee-app:is([data-ae-screen="receipt"],[data-ae-screen="transfer"]) .ae-line-head { grid-template-columns:var(--ae-line-columns); }
   #employee-app[data-ae-screen="receipt"] :is(#transaction-lines,.ae-line-head) {
-    --ae-line-columns:minmax(12rem,2.4fr) minmax(5rem,.85fr) minmax(4.8rem,.7fr) minmax(7rem,.95fr) minmax(8rem,1.4fr) 2.25rem;
+    --ae-line-columns:minmax(10rem,2fr) minmax(4rem,.8fr) minmax(4rem,.7fr) minmax(7rem,1fr) minmax(7rem,1.2fr) 2.25rem;
   }
-  #employee-app[data-ae-screen="transfer"] :is(#transaction-lines,.ae-line-head) {
-    --ae-line-columns:minmax(12rem,2.4fr) minmax(5rem,.85fr) minmax(4.8rem,.7fr) 2.25rem;
-  }
+  #employee-app .movement :is([data-list-price],[data-stock-amount]) {display:block;font-variant-numeric:tabular-nums;}
   #employee-app .ae-line-head {
     --ae-line-columns:minmax(12rem,2.4fr) minmax(5rem,.85fr) minmax(4.8rem,.7fr) minmax(10rem,1.4fr) 2.25rem;
     display:grid; grid-template-columns:minmax(12rem,2fr) minmax(6rem,1fr) minmax(6rem,1fr) minmax(9rem,1.25fr) 2.5rem; gap:8px;

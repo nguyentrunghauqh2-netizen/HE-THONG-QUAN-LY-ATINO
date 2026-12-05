@@ -8,8 +8,8 @@
     const id = doc.customerId || '';
     const name = doc.customerName === 'Khách lẻ' ? '' : doc.customerName || '';
     const adding = !id && Boolean(name || doc.customerPhone);
-    return '<div class="am-field atino-customer-fields"><label>Khách hàng<select class="field" name="customerId" aria-label="Khách hàng">' +
-      '<option value=""'+(!id && !adding?' selected':'')+'>Khách vãng lai</option>'+
+    return '<div class="am-field atino-customer-fields"><label>Khách hàng<select class="field" name="customerId" aria-label="Khách hàng" required>' +
+      '<option value="" disabled hidden'+(!id && !adding?' selected':'')+'>Chọn khách hàng</option>'+
       '<option value="other"'+(adding?' selected':'')+'>+ Thêm khách hàng mới</option>' +
       customers.map(c => '<option value="'+escape(c.id)+'"'+(String(c.id)===String(id)?' selected':'')+'>'+
         escape(c.name+' · '+c.phone)+'</option>').join('')+

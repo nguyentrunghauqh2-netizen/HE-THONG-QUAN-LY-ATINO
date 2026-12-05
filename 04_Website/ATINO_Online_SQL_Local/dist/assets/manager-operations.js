@@ -29,8 +29,8 @@
   const paidItems = doc => doc.type === 'sale' ? ERP.salePaidItems(doc) : doc.items;
   const newest = list => [...list].sort((a, b) => (new Date(b.when || 0).getTime() || 0) - (new Date(a.when || 0).getTime() || 0));
   const activeProducts = (kind = 'sale') => (M.data.products || []).filter(row => row.active !== false || kind === 'dispatch' && (M.data.balances || []).some(balance => balance.code === row.code && num(balance.total) > 0));
-  const productOptionLabel = row => [row.modelCode || row.code, row.name,  row.active === false ? 'Ngừng bán' : ''].filter(Boolean).join(' · ');
   const invoiceCustomer = doc => doc.customerName || customer(doc.customerId)?.name || 'Khách lẻ';
+  const invoiceCustomerPhone = doc => doc.customerPhone || customer(doc.customerId)?.phone || '—';
   const option = (value, label, selected) => '<option value="' + E(value) + '"' + (String(value) === String(selected) ? ' selected' : '') + '>' + E(label) + '</option>';
   const key = row => row.code + '\u0001' + (row.size || 'Chưa phân size');
   function day(value) {
@@ -261,15 +261,30 @@
     '@media(max-width:700px){#manager-app .op-summary,#manager-app .op-exchange-impact,#manager-app .op-edit-fields{grid-template-columns:1fr}#manager-app .op-summary .am-stat{padding:1rem}#manager-app .op-editor-footer{align-items:flex-start}}';
   document.head.append(operationStyles);
 
-  function lineEditorHtml(id, kind, title, {showSummary = true} = {}) {
-    const headings = kind === 'receipt' ? ['Theo chứng từ', 'Thực nhận', 'Ghi chú từng món'] :
-      kind === 'dispatch' ? ['Số lượng', 'Tồn hiện tại', 'Tồn sau xuất', 'Ghi chú từng món'] : ['Số lượng', 'Đơn giá', 'Thành tiền'];
-    return '<section class="op-line-editor" data-line-editor="' + E(id) + '"><div class="op-line-heading"><h3>' + E(title) + '</h3>' +
+  const isStockKind = kind => kind === 'receipt' || kind === 'dispatch';
+  const lineSummaryLabels = {
+    receipt: ['Tổng thực nhận', 'Tổng giá trị theo giá bán'],
+    dispatch: ['Tổng số xuất', 'Tổng giá trị'],
+    exchange: ['Tổng số lượng giao thay thế', 'Tổng giá trị hàng giao thay thế'],
+    sale: ['Tổng số lượng', 'Tổng tiền'],
+  };
+
+  function lineTotalsHtml(kind, count = '', value = '') {
+    const labels = lineSummaryLabels[kind];
+    return '<dl class="op-stock-totals" data-line-summary aria-live="polite"><div><dt>' + E(labels[0]) +
+      '</dt><dd data-stock-count>' + E(count) + '</dd></div><div><dt>' + E(labels[1]) +
+      '</dt><dd data-stock-value>' + E(value) + '</dd></div></dl>';
+  }
+
+  function lineEditorHtml(id, kind, title) {
+    const headings = kind === 'receipt' ? ['Thực nhận', 'Giá bán niêm yết (đ)', 'Ghi chú từng món'] :
+      kind === 'dispatch' ? ['Số lượng xuất', 'Giá bán niêm yết', 'Thành tiền', 'Tồn hiện tại', 'Tồn sau xuất', 'Ghi chú từng món'] : ['Số lượng', 'Đơn giá', 'Thành tiền'];
+    return '<section class="op-line-editor op-line-editor--summary" data-line-editor="' + E(id) + '"><div class="op-line-heading"><h3>' + E(title) + '</h3>' +
       (kind === 'receipt' ? '<button class="am-btn secondary small" type="button" data-create-product>+ Tạo sản phẩm mới</button>' : '') + '</div>' +
-      '<div class="am-table-wrap"><table class="am-table op-line-table"><thead><tr>' + ['Sản phẩm','Kích cỡ',...headings].map(heading=>'<th scope="col">'+heading+'</th>').join('') +
+      '<div class="am-table-wrap"><table class="am-table op-line-table"><thead><tr>' + ['Sản phẩm','Màu','Kích cỡ',...headings].map(heading=>'<th scope="col">'+heading+'</th>').join('') +
       '<th scope="col" aria-label="Thao tác"></th></tr></thead><tbody data-line-body></tbody></table></div>' +
       '<div class="op-editor-footer"><button class="am-btn secondary small" type="button" data-line-add>+ Thêm dòng</button>' +
-      (showSummary ? '<span class="op-order-total" data-line-summary></span>' : '') + '</div></section>';
+      lineTotalsHtml(kind) + '</div></section>';
   }
   function invoiceUnitPrice(invoice,code,size) {
     const items = invoice?.items || [];
@@ -277,9 +292,18 @@
     return exact?.unitPrice ?? items.findLast(row => row.code === code)?.unitPrice ?? ERP.salePrice(product(code), M.data.promotions);
   }
   function setupLines(form, id, kind, changed, invoice, initialLines) {
+    const stock = isStockKind(kind);
+    const editingSale = kind === 'sale' && Array.isArray(initialLines);
+    const savedItems = new Map((editingSale ? initialLines : []).map(row=>[row.code,row]));
+    const showEmptyColor = stock || kind === 'exchange';
     const host = form.querySelector('[data-line-editor="' + id + '"]');
     const body = host.querySelector('[data-line-body]');
     let products = Groups.groups(activeProducts(kind),false);
+    function productOptions(code) {
+      return option('',products.length ? 'Chọn sản phẩm' : 'Chưa có sản phẩm',code) +
+        products.map(p=>option(p.code,p.name,code)).join('') +
+        (kind === 'receipt' ? option(otherChoice,'Khác') : '');
+    }
     const removedLines=[];
     let sequence = 0;
     function read() {
@@ -287,8 +311,9 @@
         const size=row.querySelector('[data-line-size]').value;
         const line = { code: Groups.resolve(M.data.products,row.querySelector('[data-line-code]').value,size,row.querySelector('[data-line-color]')?.value), size, qty: num(row.querySelector('[data-line-qty]').value) };
 
-        if (kind === 'receipt' || kind === 'dispatch') line.note = row.querySelector('[data-line-note]').value.trim();
-        if (kind === 'receipt') line.plannedQty = row.querySelector('[data-line-planned]').value;
+        if (stock) line.note = row.querySelector('[data-line-note]').value.trim();
+        if (kind === 'receipt') line.sellingPrice = Money.read(row.querySelector('[data-receipt-price]'));
+        if (kind === 'dispatch') line.unitPrice = product(line.code)?.price;
         return line;
       });
     }
@@ -300,12 +325,26 @@
         const size = row.querySelector('[data-line-size]').value;
         const qty = num(row.querySelector('[data-line-qty]').value);
         const resolvedCode=Groups.resolve(M.data.products,code,size,row.querySelector('[data-line-color]')?.value);
-        const price = kind === 'receipt' || kind === 'dispatch' ? 0 : kind === 'exchange' ? (product(code)?.price || 0) : num(invoiceUnitPrice(invoice,resolvedCode,size));
-        if (kind === 'dispatch') {
-          const inStock = code && size ? available(code, size) : null;
+        let price = 0;
+        if (kind === 'receipt') {
+          const input = row.querySelector('[data-receipt-price]');
+          if (input.dataset.variant !== resolvedCode) {
+            Money.set(input, product(resolvedCode)?.price);
+            input.dataset.variant = resolvedCode;
+          }
+          price = Money.read(input);
+        } else if (kind === 'dispatch') {
+          const listedPrice = code ? product(resolvedCode)?.price : null;
+          price = listedPrice ?? NaN;
+          row.querySelector('[data-list-price]').textContent = listedPrice == null ? '—' : M.money(listedPrice);
+          row.querySelector('[data-dispatch-amount]').textContent = listedPrice != null && qty > 0 ? M.money(qty * price) : '—';
+          const inStock = code && size ? available(resolvedCode, size) : null;
           row.querySelector('[data-line-price-text]').textContent = inStock ?? '—';
           row.querySelector('[data-line-total]').textContent = inStock === null ? '—' : qty > inStock ? 'Vượt tồn' : inStock - qty;
-        } else if (kind !== 'receipt') {
+        } else {
+          const saved = savedItems.get(resolvedCode);
+          price = kind === 'exchange' ? (product(code)?.price || 0) :
+            saved?.paidTotal != null && saved.qty > 0 ? saved.paidTotal / saved.qty : num(invoiceUnitPrice(invoice,resolvedCode,size));
           row.querySelector('[data-line-stock]').textContent = code && size ? 'Tồn: ' + available(resolvedCode, size) + ' ' + unitFor(code) : '';
           row.querySelector('[data-line-price-text]').textContent = code ? M.money(price) : '—';
           row.querySelector('[data-line-total]').textContent = code ? M.money(qty * price) : '—';
@@ -313,12 +352,17 @@
         if (code) { count += qty; total += qty * price; }
       }
       const summary = host.querySelector('[data-line-summary]');
-      if (summary) summary.textContent = count + ' sản phẩm' + (['receipt','dispatch'].includes(kind) ? '' : ' · ' + M.money(total));
+      if (summary) {
+        const amount = Number.isFinite(total) ? M.money(total) : '—';
+        summary.querySelector('[data-stock-count]').textContent = count.toLocaleString('vi-VN');
+        summary.querySelector('[data-stock-value]').textContent = amount;
+      }
     }
     function removedRow(item,reason,undo) {
       const row=document.createElement('tr');
       row.className='op-removed-item';
       row.innerHTML='<td><del>'+E(productName(item))+'</del><br><small>Lý do: '+E(reason)+'</small></td><td>'+E(item.size||'Chưa phân size')+'</td><td>'+item.qty+'</td><td>'+M.money(item.unitPrice)+'</td><td>—</td><td>'+(undo?'<button type="button" class="am-btn secondary small">Hoàn tác</button>':'Đã xóa')+'</td>';
+      if(kind === 'sale') row.insertCell(1).textContent=product(item.code)?.labelInfo?.color || '—';
       if(undo)row.querySelector('button').onclick=undo;
       return row;
     }
@@ -331,46 +375,45 @@
       const selectedSize = initial && initial.size ? initial.size : (kind === 'receipt' ? options[0] : options.find(size => available(code, size) > 0) || options[0]);
       const row = document.createElement('tr');
       row.dataset.lineRow = String(++sequence);
-      const itemField = original ? '<strong class="op-line-content">' + E(code + ' · ' + productName(original)) + '</strong><input type="hidden" data-line-code value="' + E(code) + '">' :
+      const itemField = original ? '<strong class="op-line-content">' + E(productName(original)) + '</strong><input type="hidden" data-line-code value="' + E(code) + '">' :
         '<select class="op-product-select" required data-line-code aria-label="Sản phẩm">' +
-        option('', products.length ? 'Chọn sản phẩm' : 'Chưa có sản phẩm', code) + products.map(productOption => option(productOption.code, productOptionLabel(productOption), code)).join('') + '</select>';
-      const colorField=original ? '<input type="hidden" data-line-color value="'+E(selectedColor)+'">' :
-        '<label class="op-color-choice"'+(code?'':' hidden')+'>Màu<select data-line-color aria-label="Màu sắc">'+Groups.colors(M.data.products,code).map(color=>option(color,color,selectedColor)).join('')+'</select></label>';
+        productOptions(code) + '</select>';
+      const colorField=original ? E(selectedColor)+'<input type="hidden" data-line-color value="'+E(selectedColor)+'">' :
+        '<label class="op-color-choice"'+(code || showEmptyColor?'':' hidden')+'>'+
+        '<select data-line-color aria-label="Màu sắc"'+(showEmptyColor && !code ? ' disabled' : '')+'>'+
+        (showEmptyColor && !code ? option('', 'Chọn màu', '') : Groups.colors(M.data.products,code).map(color=>option(color,color,selectedColor)).join(''))+'</select></label>';
       const sizeField = original ? '<span class="op-line-content">' + E(selectedSize) + '</span><input type="hidden" data-line-size value="' + E(selectedSize) + '">' :
         '<select required data-line-size aria-label="Kích cỡ"' + (code ? '' : ' disabled') + '>' +
         (options.length ? options.map(size => option(size, size, selectedSize)).join('') : option('', 'Chọn kích cỡ', '')) + '</select>';
-      const quantityField = '<td><input data-line-qty type="number" min="' + (kind === 'receipt' ? 0 : 1) +
-        '" step="1" max="100000" required value="' + E(initial?.qty ?? '') + '" aria-label="' + (kind === 'receipt' ? 'Số thực nhận' : 'Số lượng') + '"></td>';
-      const valueFields = kind === 'receipt' ? '<td><input type="number" min="1" max="100000" step="1" data-line-planned aria-label="Số theo chứng từ"></td>' +
-        quantityField + '<td><input data-line-note maxlength="350" aria-label="Ghi chú từng món"></td>' :
-        quantityField + '<td class="op-line-price" data-line-price-text></td><td class="op-line-total" data-line-total></td>' +
+      const quantityField = '<td><input data-line-qty type="number" min="1" step="1" max="100000" required value="' +
+        E(initial?.qty ?? '') + '" aria-label="' + (kind === 'receipt' ? 'Số thực nhận' : 'Số lượng') + '"></td>';
+      const valueFields = kind === 'receipt' ? quantityField + '<td><input data-receipt-price data-money inputmode="numeric" min="1" max="1000000000" required aria-label="Giá bán niêm yết"></td><td><input data-line-note maxlength="350" aria-label="Ghi chú từng món"></td>' :
+        quantityField + (kind === 'dispatch' ? '<td class="op-line-price" data-list-price>—</td><td class="op-line-total" data-dispatch-amount>—</td>' : '') + '<td class="op-line-price" data-line-price-text></td><td class="op-line-total" data-line-total></td>' +
         (kind === 'dispatch' ? '<td><input data-line-note maxlength="350" aria-label="Ghi chú từng món"></td>' : '');
-      row.innerHTML = '<td>' + itemField + colorField + (['sale','exchange'].includes(kind) ? '<small class="am-muted op-line-stock" data-line-stock></small>' : '') +
-        '</td><td>' + sizeField + '</td>' + valueFields + '<td><button type="button" class="am-btn ghost small op-line-remove" data-line-remove aria-label="Xóa dòng sản phẩm" title="Xóa dòng">×</button></td>';
+      const stockHint = ['sale','exchange'].includes(kind) ? '<small class="am-muted op-line-stock" data-line-stock></small>' : '';
+      const productCells = '<td>'+itemField+stockHint+'</td><td>'+colorField+'</td>';
+      row.innerHTML = productCells + '<td>' + sizeField + '</td>' + valueFields + '<td><button type="button" class="am-btn ghost small op-line-remove" data-line-remove aria-label="Xóa dòng sản phẩm" title="Xóa dòng">×</button></td>';
       body.appendChild(row);
+      row.dataset.selectedProduct = code;
       if(original)row.dataset.originalLine=String(invoice.items.indexOf(original));
       update();
       if (changed) changed();
     }
-    host.querySelector('[data-create-product]')?.addEventListener('click', () => {
-      M.createReceiptProduct((code, codes) => {
+    function createProduct(target) {
+      M.createReceiptProduct(code => {
         products = Groups.groups(activeProducts(kind),false);
         const selects = [...body.querySelectorAll('[data-line-code]')];
-        for (const select of selects) {
-          for (const variantCode of codes || [code]) {
-            const variant = product(variantCode);
-            if (variant) select.add(new Option(productOptionLabel(variant), variantCode));
-          }
-        }
-        const empty = selects.find(select => !select.value);
-        if (empty) {
-          empty.value = code;
-          empty.dispatchEvent(new Event('change', {bubbles: true}));
+        for (const select of selects) select.innerHTML = productOptions(select.value);
+        const selected = target || selects.find(select => !select.value);
+        if (selected) {
+          selected.value = products.find(group => group.variants.some(v=>v.code===code)).code;
+          selected.dispatchEvent(new Event('change', {bubbles: true}));
         } else {
           add({code});
         }
       });
-    });
+    }
+    host.querySelector('[data-create-product]')?.addEventListener('click', () => createProduct());
     host.querySelector('[data-line-add]').addEventListener('click', () => add());
     body.addEventListener('click', event => {
       const button = event.target.closest('[data-line-remove]');
@@ -411,7 +454,7 @@
         });
         return;
       }
-      if (!invoice && body.children.length === 1) { M.toast('Phiếu cần ít nhất một dòng sản phẩm.'); return; }
+      if (!invoice && !editingSale && body.children.length === 1) { M.toast('Phiếu cần ít nhất một dòng sản phẩm.'); return; }
       row.remove();
       update();
       if (changed) changed();
@@ -421,9 +464,17 @@
         const row=event.target.closest('[data-line-row]'),code=row.querySelector('[data-line-code]').value;
         const colorSelect=row.querySelector('[data-line-color]');
         if(event.target.matches('[data-line-code]')){
+          if(kind === 'receipt' && code === otherChoice){
+            event.target.value=row.dataset.selectedProduct;
+            update();
+            createProduct(event.target);
+            return;
+          }
+          row.dataset.selectedProduct=code;
           const colors=Groups.colors(M.data.products,code);
-          colorSelect.innerHTML=colors.map(c=>option(c,c,colors[0])).join('');
-          colorSelect.closest('label').hidden=!code;
+          colorSelect.innerHTML=showEmptyColor && !code ? option('', 'Chọn màu', '') : colors.map(c=>option(c,c,colors[0])).join('');
+          if (showEmptyColor) colorSelect.disabled = !code;
+          else colorSelect.closest('label').hidden=!code;
         }
         const color=colorSelect.value,options=code?sizesFor(code,kind,color):[];
         const selected=options.find(size=>available(Groups.resolve(M.data.products,code,size,color),size)>0)||options[0];
@@ -434,6 +485,7 @@
       if (changed) changed();
     });
     body.addEventListener('input', event => {
+      if(event.target.matches('[data-line-code]'))return;
       update(); if (changed) changed();
     });
     if(invoice){
@@ -500,6 +552,9 @@
       lineEditorHtml('stock', type, 'Hàng ' + (isReceipt ? 'nhập' : 'xuất')) +
       '<section class="op-review" data-op-stock-review hidden aria-live="polite"></section>',
       onOpen(form) {
+        const dialog = form.closest('dialog');
+        dialog.classList.add('op-stock-dialog');
+        dialog.dataset.stockKind = type;
         const clearReview = () => {
           if (!reviewedPayload) return;
           reviewedPayload = undefined;
@@ -518,7 +573,10 @@
         if (reviewedPayload !== fingerprint) {
           const preview = isReceipt ? await ERP.previewReceipt(payload) : await ERP.previewDispatch(payload);
           const review = form.querySelector('[data-op-stock-review]');
-          review.innerHTML = '<h3>Kiểm tra phiếu</h3>' + kv(isReceipt ? 'Tổng thực nhận' : 'Tổng xuất kho', quantity(preview));
+          const summary = window.AtinoDocuments.stockSummary({...preview,type});
+          review.innerHTML = '<h3>Kiểm tra phiếu</h3><div class="op-stock-review-totals">'+
+            kv(isReceipt ? 'Tổng thực nhận' : 'Tổng số xuất',summary.qty)+
+            kv(isReceipt ? 'Tổng giá trị theo giá bán' : 'Tổng giá trị',summary.retailTotal == null ? '—' : M.money(summary.retailTotal))+'</div>';
           review.hidden = false;
           reviewedPayload = fingerprint;
           setSubmit(form, isReceipt ? 'Xác nhận nhập kho' : 'Xác nhận xuất kho');
@@ -600,6 +658,11 @@
       return '<tr><td><div class="op-doc-title">' + ('<button type="button" class="am-text-btn" data-op-stock-detail="'+E(doc.id)+'">'+E(doc.id)+'</button>') + '<span class="am-muted">' + E(dateText(doc.when)) + '</span></div></td><td>' + E(partner) + '</td><td class="am-right">' + quantity(doc) + ' sản phẩm</td>' + (receipt ? '<td class="am-right">' + detail + '</td>' : '') + '<td>' + E(doc.employeeName || '—') + '</td><td><button type="button" class="am-btn secondary small" data-op-stock-detail="' + E(doc.id) + '">Chi tiết</button></td></tr>';
     }).join('') + '</tbody></table></div>';
   }
+  function exportItemVariant(item) {
+    const color = item.color || item.labelInfo?.color || product(item.code)?.labelInfo?.color || '';
+    return [item.code, productName(item), color, item.size];
+  }
+
   function documentSheet(doc){
     const stock=['receipt','dispatch'].includes(doc.type);
     const exchange=doc.type==='exchange';
@@ -614,27 +677,32 @@
       meta = [[['Ngày lập',pairs['Ngày tạo']],['Người xác nhận',doc.employeeName || '—']],
         [[receipt ? 'Nguồn hàng' : 'Nơi nhận','Kho tổng'],['Trạng thái',pending ? 'Chờ xác nhận' : 'Đã xác nhận']]];
       if (!receipt && doc.reason) meta.push([['Lý do xuất',doc.reason]]);
-      headers = ['Mã hàng','Sản phẩm','Kích cỡ','ĐVT',...(receipt ? ['Theo chứng từ','Thực nhận'] : ['Số lượng xuất']),'Ghi chú'];
-      rows = doc.items.map(item => [item.code,productName(item),item.size,unitFor(item.code),
-        ...(receipt ? [item.plannedQty ?? item.qty,pending ? null : item.qty] : [item.qty]),item.note || '']);
-      formats = receipt ? {4:'integer',5:'integer'} : {4:'integer'};
-      totals = receipt ? [4,5] : [4];
+      if (receipt) meta.push([['Tổng giá trị theo giá bán',s.retailTotal == null ? '—' : M.money(s.retailTotal)]]);
+      headers = ['Mã hàng','Sản phẩm','Màu','Kích cỡ','ĐVT',receipt ? 'Thực nhận' : 'Số lượng xuất','Giá bán niêm yết',...(receipt ? [] : ['Thành tiền']),'Ghi chú'];
+      rows = s.rows.map(row => [row.code,row.name,row.color || '',row.size,row.unit,
+        pending ? null : row.qty,row.price ?? null,...(receipt ? [] : [row.value]),row.note]);
+      formats = receipt ? {5:'integer',6:'money'} : {5:'integer',6:'money',7:'money'};
+      totals = !receipt && s.retailTotal != null ? [5,7] : [5];
     }else{
       title=exchange?'Phiếu đổi hàng':'Hóa đơn bán hàng';
-      meta=[[['Ngày lập',window.AtinoDocuments.dateTime(doc.when)],['Khách hàng',invoiceCustomer(doc)]],
-        [['Nhân viên',ERP.documentPeople(doc,M.data.staff)[0][1]],...(exchange?[['Hóa đơn gốc',doc.exchangeOf]]:[])]];
+      const issuedAt=['Ngày lập',window.AtinoDocuments.dateTime(doc.when)];
+      const buyer=['Khách hàng',invoiceCustomer(doc)];
+      const employee=['Nhân viên',ERP.documentPeople(doc,context.staff)[0][1]];
       if(exchange){
+        meta=[[issuedAt,buyer],[employee,['Hóa đơn gốc',doc.exchangeOf]]];
         meta.push([['Giá trị hàng đem đổi',M.money(doc.credit)],['Giá trị hàng giao thay thế',M.money(doc.replacementTotal??rawTotal(doc))]]);
         if (doc.reason) meta.push([['Lý do đổi', doc.reason]]);
-        headers=['Loại dòng','Mã hàng','Sản phẩm','Kích cỡ','Số lượng','Giá trị dòng'];
-        const rowsFor=(items,label)=>(items||[]).map(item=>[label,item.code,productName(item),item.size,item.qty,item.paidTotal??item.lineTotal??item.qty*item.unitPrice]);
+        headers=['Loại dòng','Mã hàng','Sản phẩm','Màu','Kích cỡ','Số lượng','Giá trị dòng'];
+        const rowsFor=(items,label)=>(items||[]).map(item=>[
+          label,...exportItemVariant(item),item.qty,item.paidTotal??item.lineTotal??item.qty*item.unitPrice]);
         rows=[...rowsFor(doc.returnedItems,'Hàng đem đổi'),...rowsFor(doc.items,'Hàng giao thay thế')];
-        formats={4:'integer',5:'money'};
+        formats={5:'integer',6:'money'};
       }else{
+        meta=[[buyer,['Số điện thoại',invoiceCustomerPhone(doc)]],[issuedAt,employee]];
         meta.push([['Tổng trước giảm',M.money(rawTotal(doc))],[doc.birthdayPricing?'Giảm sinh nhật':'Khoản giảm',M.money(rawTotal(doc)-paidTotal(doc))]]);
-        headers=['Mã hàng','Sản phẩm','Kích cỡ','Số lượng','Đơn giá bán','Trước giảm','Thực trả'];
-        rows=paidItems(doc).map(i=>[i.code,productName(i),i.size,i.qty,i.unitPrice,i.lineTotal,i.paidTotal]);
-        formats={3:'integer',4:'money',5:'money',6:'money'};totals=[3,5,6];
+        headers=['Mã hàng','Sản phẩm','Màu','Kích cỡ','Số lượng','Đơn giá bán','Trước giảm','Thực trả'];
+        rows=paidItems(doc).map(i=>[...exportItemVariant(i),i.qty,i.unitPrice,i.lineTotal,i.paidTotal]);
+        formats={4:'integer',5:'money',6:'money',7:'money'};totals=[4,6,7];
       }
       meta.push([['Thanh toán',methodText(doc)],[exchange?'Chênh lệch đã thu':'Thực thu',M.money(paidTotal(doc))]]);
     }
@@ -653,17 +721,18 @@
     const summaries = [], details = [];
     for (const doc of stockDocs(kind)) {
       const pending = doc.receiptStatus === 'pending';
+      const s = window.AtinoDocuments.stockSummary(doc,M.data);
       summaries.push([doc.id,localTime(doc.when),'Kho tổng',doc.employeeName,pending ? null : quantity(doc),
-        pending ? 'Chờ xác nhận' : 'Đã xác nhận',...(receipt ? [] : [doc.reason || ''])]);
-      for (const item of doc.items) details.push([doc.id,item.code,productName(item),item.size,
-        ...(receipt ? [item.plannedQty ?? item.qty,pending ? null : item.qty] : [item.qty]),item.note || '']);
+        pending ? 'Chờ xác nhận' : 'Đã xác nhận',s.retailTotal,...(receipt ? [] : [doc.reason || ''])]);
+      for (const row of s.rows) details.push([doc.id,row.code,row.name,row.color || '',row.size,
+        pending ? null : row.qty,row.price ?? null,...(receipt ? [] : [row.value]),row.note]);
     }
-    const summaryHeaders = ['Mã phiếu','Ngày giờ lập',receipt?'Nguồn hàng':'Nơi nhận','Người xác nhận','Số lượng','Trạng thái',...(receipt ? [] : ['Lý do xuất'])];
-    const detailHeaders = ['Mã phiếu','Mã hàng','Sản phẩm','Kích cỡ',...(receipt ? ['Theo chứng từ','Thực nhận'] : ['Số lượng xuất']),'Ghi chú'];
-    const summary = listSheet(stockHeading(kind),[summaryHeaders,...summaries],{subtitle,formats:{1:'datetime',4:'integer'}});
-    const detail = listSheet('Chi tiết theo kích cỡ',[detailHeaders,...details],{subtitle,formats:receipt ? {4:'integer',5:'integer'} : {4:'integer'}});
-    summary.totals = [4];
-    detail.totals = receipt ? [4,5] : [4];
+    const summaryHeaders = ['Mã phiếu','Ngày giờ lập',receipt?'Nguồn hàng':'Nơi nhận','Người xác nhận','Số lượng','Trạng thái',receipt?'Tổng giá trị theo giá bán':'Tổng giá trị',...(receipt ? [] : ['Lý do xuất'])];
+    const detailHeaders = ['Mã phiếu','Mã hàng','Sản phẩm','Màu','Kích cỡ',receipt ? 'Thực nhận' : 'Số lượng xuất','Giá bán niêm yết',...(receipt ? [] : ['Thành tiền']),'Ghi chú'];
+    const summary = listSheet(stockHeading(kind),[summaryHeaders,...summaries],{subtitle,formats:{1:'datetime',4:'integer',6:'money'}});
+    const detail = listSheet('Chi tiết theo kích cỡ',[detailHeaders,...details],{subtitle,formats:receipt ? {5:'integer',6:'money'} : {5:'integer',6:'money',7:'money'}});
+    summary.totals = summaries.every(row=>row[6]!=null) ? [4,6] : [4];
+    detail.totals = !receipt && details.every(row=>row[7]!=null) ? [5,7] : [5];
     M.downloadWorkbook(name+ERP.today()+'.xlsx',[summary,detail],button);
   }
   function registerStockPage(kind) {
@@ -703,7 +772,13 @@
   function paymentHtml(total, method, compact = false) {
     if (total <= 0) return '<div class="op-payment"><strong>Không thu thêm</strong></div>';
     if (method === 'Chuyển khoản') return '<div class="op-payment"><label class="op-payment-check"><input type="checkbox" name="transferConfirmed" required data-payment-input><span>' + (compact ? 'Đã nhận đủ tiền chuyển khoản.' : 'Đã kiểm tra và nhận đủ ' + M.money(total) + '.') + '</span></label></div>';
-    return '<div class="op-payment"><div class="am-form-grid">' + field('Tiền khách đưa *', '<input data-money inputmode="numeric" name="cashReceived" required min="' + num(total) + '" max="100000000000000" placeholder="Nhập số tiền đã nhận" data-payment-input>') + '<div class="am-field"><span>Tiền trả lại khách</span><strong class="op-order-total" data-cash-change aria-live="polite">—</strong></div></div></div>';
+    const cashInput = '<input data-money data-cash-digits inputmode="numeric" name="cashReceived" required min="' + num(total) +
+      '" max="100000000000000" placeholder="Nhập số tiền đã nhận" data-payment-input>';
+    const localCashInput = location.hostname === '127.0.0.1' || location.hostname === 'localhost'
+      ? '<span class="op-money-entry">' + cashInput +
+        '<span class="op-money-composition" aria-hidden="true" hidden><span></span><span></span></span></span>'
+      : cashInput;
+    return '<div class="op-payment"><div class="am-form-grid">' + field('Tiền khách đưa *', localCashInput) + '<label class="am-field"><span>Tiền trả lại khách</span><output class="op-cash-change" data-cash-change aria-live="polite">—</output></label></div></div>';
   }
   function bindPayment(form, total) {
     const input = form.querySelector('[name="cashReceived"]');
@@ -747,15 +822,6 @@
     return window.AtinoCustomers.fields(doc);
   }
 
-  function checkoutTable(items) {
-    const lines = items.map(row => '<tr><td><strong>'+E(productName(row))+'</strong><small>'+
-      E([row.code,product(row.code)?.labelInfo?.color && 'Màu: '+product(row.code).labelInfo.color,row.size && 'Size: '+row.size].filter(Boolean).join(' · '))+'</small></td><td>'+E(row.qty)+'</td><td>'+
-      M.money(row.unitPrice)+'</td><td>'+M.money(row.lineTotal)+'</td></tr>').join('');
-    return '<table class="op-checkout-table" aria-label="Mặt hàng trên hóa đơn"><thead><tr>'+
-      '<th scope="col">Sản phẩm</th><th scope="col"><abbr title="Số lượng">SL</abbr></th>'+
-      '<th scope="col">Đơn giá</th><th scope="col">Thành tiền</th></tr></thead><tbody>'+lines+'</tbody></table>';
-  }
-
   function correctionHistory(entries) {
     if (!entries.length) return '';
     return '<details class="op-correction-history"><summary>Lịch sử điều chỉnh</summary><ul>'+
@@ -773,6 +839,19 @@
       '<div><p>Theo hệ thống · Chuyển khoản <strong>'+M.money(closing.bank)+'</strong></p>'+
       field('Chuyển khoản thực nhận của ca',input('shiftBankActual',closing.bankActual))+'</div></div>'+
       '<p class="op-help" data-closed-difference aria-live="polite"></p></section>';
+  }
+
+  function lockedSaleLines(doc, note) {
+    const items = doc.items.map(row=>({
+      ...row, unitPrice: row.qty && row.paidTotal != null ? row.paidTotal / row.qty : row.unitPrice,
+      lineTotal: row.paidTotal ?? row.lineTotal,
+    }));
+    return '<p class="op-help">'+E(note)+'</p><section class="op-line-editor op-line-editor--summary">' +
+      '<div class="op-line-heading"><h3>Mặt hàng</h3></div>' +
+      window.AtinoDocuments.paymentTableHtml(items,{products:M.data.products}) +
+      '<div class="op-editor-footer">' +
+      lineTotalsHtml('sale',sum(items,i=>i.qty).toLocaleString('vi-VN'),M.money(sum(items,i=>i.lineTotal))) +
+      '</div></section>';
   }
 
   function bindClosedShiftReview(form,closing) {
@@ -794,6 +873,13 @@
     let editor, draft, review, back, heading, body, footerClose;
     let quote = null;
 
+    function updateVoidDraft(form) {
+      const voiding = editing && editor?.read().length === 0;
+      form.querySelector('[data-sale-void-hint]').hidden = !voiding;
+      form.noValidate = voiding;
+      setSubmit(form,voiding ? 'Kiểm tra hủy hóa đơn' : 'Tiếp tục');
+    }
+
     function inputs(form) {
       return { lines:editor?.read() ?? null, shiftSlot:form.elements.shiftSlot?.value || '',
         ...window.AtinoCheckout.readBuyer(form), method:form.elements.method.value,
@@ -809,8 +895,8 @@
         '<div class="am-form-grid op-checkout-fields">'+buyerField(doc)+
         field('Phương thức', '<select name="method">'+['Tiền mặt','Chuyển khoản'].map(value=>option(value,value,doc?.method)).join('')+'</select>')+
         (editing ? '' : M.shiftField(ERP.today(),M.data.shifts,M.data.user.code))+'</div>'+
-        (canEditLines ? lineEditorHtml('sale','sale','Mặt hàng',{showSummary:!editing}) :
-          '<p class="op-help">'+E(access.note)+'</p>')+
+        (canEditLines ? lineEditorHtml('sale','sale','Mặt hàng') : lockedSaleLines(doc,access.note))+
+        '<p class="op-edit-void" data-sale-void-hint hidden>Đã bỏ hết mặt hàng. Kiểm tra hủy hóa đơn hoặc thêm mặt hàng để tiếp tục sửa.</p>'+
         (closedShift ? field('Lý do điều chỉnh','<textarea name="reason" rows="2" maxlength="400" required></textarea>')+
           correctionHistory(access.history) : '')+
         '</div><section class="op-checkout-review" data-sale-review hidden></section>',
@@ -826,7 +912,7 @@
         heading.tabIndex = -1;
         body = form.querySelector('.am-dialog-body');
         footerClose = form.querySelector('.am-dialog-foot [data-am-cancel]');
-        if (canEditLines) editor = setupLines(form,'sale','sale',undefined,undefined,doc?.items);
+        if (canEditLines) editor = setupLines(form,'sale','sale',()=>updateVoidDraft(form),undefined,doc?.items);
         back.onclick = () => {
           if (form.querySelector('[type="submit"]').disabled) return;
           quote = null;
@@ -837,7 +923,7 @@
           back.hidden = true;
           footerClose.hidden = false;
           heading.textContent = title;
-          setSubmit(form,'Tiếp tục');
+          updateVoidDraft(form);
           body.scrollTop = 0;
           heading.focus({preventScroll:true});
         };
@@ -845,38 +931,50 @@
       async onSubmit(form) {
         const input = inputs(form);
         if (!quote) {
-          if (!editing && !input.shiftSlot) throw new Error('Chọn ca đang mở trước khi thanh toán.');
-          if (closedShift && !input.reason) throw new Error('Nhập lý do điều chỉnh hóa đơn.');
+          if (!editing && M.data?.user?.role !== 'manager' && !input.shiftSlot) throw new Error('Chọn ca đang mở trước khi thanh toán.');
+          if (closedShift && input.lines?.length !== 0 && !input.reason) throw new Error('Nhập lý do điều chỉnh hóa đơn.');
           const result = editing ? await ERP.quoteInvoiceCorrection(doc.id,input) : await ERP.quoteSale(input);
           if (JSON.stringify(input) !== JSON.stringify(inputs(form))) return false;
           quote = result;
           draft.hidden = footerClose.hidden = true;
           back.hidden = review.hidden = false;
-          heading.textContent = editing ? 'Kiểm tra chỉnh sửa' : 'Thanh toán';
-          review.innerHTML = '<p class="op-checkout-meta">'+E([result.customerName || 'Khách lẻ',result.customerPhone].filter(Boolean).join(' · '))+' <span aria-hidden="true">·</span> '+E(input.method)+'</p>'+
-            checkoutTable(result.items)+(result.cashAdjustment ?
-              '<div class="op-cash-adjustment"><span>Tiền hàng sau giảm</span><strong>'+M.money(result.subtotal)+'</strong>'+
-              '<span>Làm tròn tiền mặt</span><strong>'+(result.cashAdjustment > 0 ? '+' : '')+M.money(result.cashAdjustment)+'</strong></div>' : '')+
-            '<div class="op-checkout-due"><span>Tổng thanh toán</span><strong>'+M.money(result.total)+'</strong></div>'+
+          heading.textContent = result.void ? 'Kiểm tra hủy hóa đơn' : editing ? 'Kiểm tra chỉnh sửa' : 'Thanh toán';
+          review.innerHTML = result.void ?
+            '<div class="op-review"><p>Hóa đơn '+E(doc.id)+' sẽ chuyển sang Đã hủy. '+E(result.quantity)+' sản phẩm được trả về tồn kho.</p>'+
+            '<p>Giá trị hóa đơn trước khi hủy: <strong>'+M.money(result.previousTotal)+'</strong></p></div>'+
+            field('Lý do hủy *','<textarea name="voidReason" rows="2" maxlength="400" required></textarea>')+
+            (result.closing ? closedShiftReview(result.closing) : '') :
+            '<p class="op-checkout-meta">'+E([result.customerName || 'Khách lẻ',result.customerPhone].filter(Boolean).join(' · '))+' <span aria-hidden="true">·</span> '+E(input.method)+'</p>'+
+            '<div class="op-payment-layout">'+window.AtinoDocuments.paymentTableHtml(result.items,{products:M.data.products})+
+            '<div class="op-payment-summary">'+(result.cashAdjustment ?
+              '<dl class="op-payment-breakdown"><div><dt>Tiền hàng sau giảm</dt><dd>'+M.money(result.subtotal)+'</dd></div>'+
+              '<div><dt>Làm tròn tiền mặt</dt><dd>'+(result.cashAdjustment > 0 ? '+' : '')+M.money(result.cashAdjustment)+'</dd></div></dl>' : '')+
+            '<div class="op-checkout-due"><span>Tổng thanh toán</span><strong>'+M.money(result.total)+'</strong></div></div></div>'+
             paymentHtml(result.total,input.method,true)+(result.closing ? closedShiftReview(result.closing) : '');
           const cash = review.querySelector('[name="cashReceived"]');
           if (cash && doc?.cashReceived != null) Money.set(cash, doc.cashReceived);
           bindPayment(form,result.total);
           if (result.closing) bindClosedShiftReview(form,result.closing);
-          setSubmit(form,closedShift ? 'Lưu điều chỉnh' : editing ? 'Lưu chỉnh sửa' : 'Xác nhận thanh toán');
+          setSubmit(form,result.void ? 'Xác nhận hủy hóa đơn' : closedShift ? 'Lưu điều chỉnh' : editing ? 'Lưu chỉnh sửa' : 'Xác nhận thanh toán');
           body.scrollTop = 0;
           heading.focus({preventScroll:true});
           return false;
         }
-        const payment = readPayment(form,quote.total,input.method);
+        const payment = quote.void ? {} : readPayment(form,quote.total,input.method);
         const data = {...input,...payment,requestId,expectedTotal:quote.total};
+        if (quote.void) {
+          data.reason = form.elements.voidReason.value.trim();
+          if (!data.reason) throw new Error('Nhập lý do hủy hóa đơn.');
+          data.confirmVoid = true;
+        }
         if (closedShift) {
           data.shiftCashActual = Money.read(form.elements.shiftCashActual);
           data.shiftBankActual = Money.read(form.elements.shiftBankActual);
         }
         const result = editing ? await ERP.saveInvoiceCorrection(doc.id,data) : await ERP.saveSale(data);
         await M.refresh();
-        M.toast(editing ? 'Đã lưu hóa đơn '+result.id+'.' : 'Đã thanh toán hóa đơn '+result.id+' · '+M.money(result.total)+'.');
+        M.toast(result.voided ? 'Đã hủy hóa đơn '+result.id+'.' :
+          editing ? 'Đã lưu hóa đơn '+result.id+'.' : 'Đã thanh toán hóa đơn '+result.id+' · '+M.money(result.total)+'.');
       }
     });
   }
@@ -884,7 +982,7 @@
   const methodText = ERP.paymentMethod;
   function printInvoice(doc) {
     if (doc.type === 'sale' && window.AtinoDocuments) {
-      if (!window.AtinoDocuments.printSale(doc, {staff: M.data.staff, customers: M.data.customers})) M.toast('Trình duyệt đang chặn cửa sổ in. Hãy cho phép mở cửa sổ rồi thử lại.');
+      if (!window.AtinoDocuments.printSale(doc, {staff: M.data.staff, customers: M.data.customers, products: M.data.products})) M.toast('Trình duyệt đang chặn cửa sổ in. Hãy cho phép mở cửa sổ rồi thử lại.');
       return;
     }
     const popup = window.open('', '_blank', 'width=900,height=760');
@@ -916,10 +1014,16 @@
     const exchangeLinks = '<p>Hóa đơn đổi trả liên quan</p><div class="am-actions">' +
       linked.map(id => '<button type="button" class="am-btn secondary small" data-linked-return="' + E(id) + '">' + E(id) + '</button>').join(' ');
     const paper = window.AtinoDocuments;
+    const invoiceMeta = '<div class="op-invoice-meta">' +
+      kv('Khách hàng',invoiceCustomer(doc)) + kv('Số điện thoại',invoiceCustomerPhone(doc)) +
+      kv('Ngày lập',dateText(doc.when)) + documentPeopleHtml(doc) + kv('Thanh toán',methodText(doc)) + '</div>';
     M.dialog({ title: 'Hóa đơn bán ' + doc.id, wide: true, body:
-      (paper ? '<div class="op-receipt-paper">' + paper.saleReceiptHtml(doc, {staff: M.data.staff, customers: M.data.customers, showRemovalReasons:true}) + '</div>' : '') + '<div class="op-invoice-meta">' + kv('Ngày lập', dateText(doc.when)) + kv('Khách hàng', [invoiceCustomer(doc),customer(doc.customerId)?.phone,doc.customerId].filter(Boolean).join(' · ')) + documentPeopleHtml(doc) + kv('Thanh toán', methodText(doc)) + '</div>' +
+      (paper ? '<div class="op-receipt-paper">' + paper.saleReceiptHtml(doc, {staff: M.data.staff, customers: M.data.customers, products: M.data.products, detail:true, showRemovalReasons:true}) + '</div>' : '') + invoiceMeta +
       (paper ? '' : documentItems(paidItems(doc), true, highlightCode) + '<div class="op-exchange-totals">' + kv('Đã thanh toán',M.money(paidTotal(doc))) + '</div>' +
       (doc.cashReceived != null ? '<p class="op-help">Tiền khách đưa: ' + M.money(doc.cashReceived) + ' · Tiền trả lại: ' + M.money(Math.max(0, num(doc.cashReceived) - paidTotal(doc))) + '</p>' : '')) +
+      (doc.voidInfo?.reason ? '<div class="op-invoice-meta">' +
+        kv('Người hủy',doc.voidInfo.actorName) + kv('Thời gian hủy',window.AtinoDocuments.dateTime(doc.voidInfo.at)) +
+        kv('Lý do hủy',doc.voidInfo.reason) + '</div>' : '')+
       (linked.length ? exchangeLinks + '</div>' : '') + '<div class="am-actions">' +
       (!ERP.isVoidedSale(doc) ? '<button type="button" class="am-btn" data-edit-sale>Sửa hóa đơn</button>' : '') + '<button type="button" class="am-btn secondary" data-doc-excel>Xuất Excel</button><button type="button" class="am-btn secondary" data-op-print-invoice>In hóa đơn</button></div>',
       onOpen(form) {
@@ -946,17 +1050,19 @@
 
   function salesSearchText(doc) {
     const c = customer(doc.customerId);
-    return [doc.id, doc.employeeName, invoiceCustomer(doc), c?.name, c?.phone, ...itemSearchText(doc.items), ...itemSearchText(doc.removedItems)];
+    return [doc.id, doc.exchangeOf, doc.employeeName, invoiceCustomer(doc), c?.name, c?.phone, doc.customerPhone,
+      ...itemSearchText(doc.items), ...itemSearchText(doc.removedItems), ...itemSearchText(doc.returnedItems)];
   }
-  function salesDocs() {
+  function salesDocs({includeExchanges = false} = {}) {
     return newest((M.data.movements || []).filter(doc => {
-      if (doc.type !== 'sale') return false;
-      return inDocumentPeriod(doc.when,salesState) && Search.match(salesSearchText(doc),salesState.search);
+      if (doc.type !== 'sale' && !(includeExchanges && doc.type === 'exchange')) return false;
+      return inDocumentPeriod(doc.when,salesState) && (!salesState.search || Search.match(salesSearchText(doc),salesState.search));
     }));
   }
   function salesTotals() {
-    const sales = salesDocs().filter(ERP.isCompletedTransaction);
-    return stat('Doanh thu bán hàng', M.money(sum(sales, paidTotal)), '', 'sale') +
+    const transactions = salesDocs({includeExchanges:true}).filter(ERP.isCompletedTransaction);
+    const sales = transactions.filter(doc => doc.type === 'sale');
+    return stat('Doanh thu thực thu', M.money(sum(transactions, paidTotal)), 'Gồm tiền bán và tiền bù đổi', 'all') +
       stat('Hóa đơn bán hàng', sales.length, 'Đã thanh toán', 'sale') +
       stat('Sản phẩm đã bán', sum(sales, quantity), 'Từ hóa đơn bán gốc', 'sale');
   }
@@ -969,10 +1075,13 @@
   }
   function filteredSalesSheets() {
     const subtitle=reportFilterLabel(salesState)+' · Giờ Việt Nam';
-    const docs=salesDocs();
+    const docs=salesDocs({includeExchanges:true});
     const reports=window.AtinoReports;
-    const options={salesOnly:true};
-    return [reports.salesSummarySheet(docs,subtitle,options),reports.transactionsSheet(M.data,docs,subtitle,options)];
+    const sales=docs.filter(doc=>doc.type==='sale');
+    const exchanges=docs.filter(doc=>doc.type==='exchange' && ERP.isCompletedTransaction(doc));
+    const sheets=[reports.salesSummarySheet(docs,subtitle),reports.transactionsSheet(M.data,sales,subtitle,{salesOnly:true})];
+    if(exchanges.length) sheets.push(reports.exchangeSheet(exchanges,subtitle));
+    return sheets;
   }
   M.register('sales', {
     title: 'Hóa đơn bán', kicker: 'GIAO DỊCH BÁN HÀNG',
@@ -986,7 +1095,10 @@
       root.addEventListener('click', event => {
         const figure=event.target.closest('[data-figure-view]');
         if(figure){
-          M.showInvoiceList(figure.querySelector('.am-stat-top').textContent,salesDocs().filter(ERP.isCompletedTransaction),'Chưa có hóa đơn bán đã thanh toán');
+          const includeExchanges=figure.dataset.figureView==='all';
+          const docs=salesDocs({includeExchanges}).filter(ERP.isCompletedTransaction);
+          M.showInvoiceList(figure.querySelector('.am-stat-top').textContent,docs,
+            includeExchanges?'Chưa có giao dịch trong kỳ':'Chưa có hóa đơn bán đã thanh toán');
         }
         if (event.target.closest('[data-op-sale-new]')) openSale();
         if (event.target.closest('[data-op-customers]')) window.AtinoCustomers.showList();
@@ -1008,7 +1120,11 @@
     const bought = new Map();
     for (const item of ERP.salePaidItems(invoice)) {
       const id = key(item);
-      const previous = bought.get(id) || { code: item.code, name: productName(item), size: item.size || 'Chưa phân size', qty: 0, paid: 0, returned: 0 };
+      const previous = bought.get(id) || {
+        code: item.code, name: productName(item),
+        color: item.color || product(item.code)?.labelInfo?.color,
+        size: item.size || 'Chưa phân size', qty: 0, paid: 0, returned: 0
+      };
       previous.qty += num(item.qty);
       previous.paid += num(item.paidTotal == null ? item.lineTotal == null ? num(item.unitPrice) * num(item.qty) : item.lineTotal : item.paidTotal);
       bought.set(id, previous);
@@ -1031,9 +1147,21 @@
   function returnSelectionHtml(invoice) {
     if (!invoice) return '';
     const rows = invoiceRemainder(invoice);
-    return '<div class="am-table-wrap"><table class="am-table"><thead><tr><th scope="col">Sản phẩm đem đổi</th><th scope="col">Đơn giá thực trả</th><th scope="col">Đã mua</th><th scope="col">Đã đổi</th><th scope="col">Còn được đổi</th><th scope="col">Số lượng đổi</th></tr></thead><tbody>' + rows.map(row =>
-        '<tr data-return-row data-code="' + E(row.code) + '" data-size="' + E(row.size) + '"><td><label class="op-return-item"><input type="checkbox" data-return-choose' + (row.remaining <= 0 ? ' disabled' : '') + ' aria-label="Chọn đổi ' + E(row.name + ' · ' + row.size) + '"><span><strong>' + E(row.name) + '</strong><br><span class="am-muted">' + E(row.code) + ' · ' + E(row.size) + '</span></span></label></td><td>' + M.money(row.paidUnit) + '</td><td>' + row.qty + '</td><td>' + row.returned + '</td><td>' + row.remaining + '</td><td><label class="am-field"><input class="op-return-qty" type="number" data-return-qty min="1" max="' + row.remaining + '" step="1" value="1" disabled aria-label="Số lượng đổi ' + E(row.name + ' · ' + row.size) + '"></label></td></tr>'
-      ).join('') + '</tbody></table></div>';
+    const headings = ['Sản phẩm', 'Màu', 'Kích cỡ', 'Đơn giá thực trả', 'Đã mua', 'Đã đổi', 'Còn được đổi', 'Số lượng đổi'];
+    const body = rows.map(row => {
+      const variantLabel = E([row.name, row.color, row.size].filter(Boolean).join(' · '));
+      return '<tr data-return-row data-code="' + E(row.code) + '" data-size="' + E(row.size) + '">' +
+        '<td><label class="op-return-item"><input type="checkbox" data-return-choose' +
+        (row.remaining <= 0 ? ' disabled' : '') + ' aria-label="Chọn đổi ' + variantLabel + '">' +
+        '<span><strong>' + E(row.name) + '</strong><br><span class="am-muted">' + E(row.code) + '</span></span></label></td>' +
+        '<td>' + E(row.color || '—') + '</td><td>' + E(row.size) + '</td><td>' + M.money(row.paidUnit) + '</td>' +
+        '<td>' + row.qty + '</td><td>' + row.returned + '</td><td>' + row.remaining + '</td>' +
+        '<td><label class="am-field"><input class="op-return-qty" type="number" data-return-qty min="1" max="' +
+        row.remaining + '" step="1" value="1" disabled aria-label="Số lượng đổi ' + variantLabel + '"></label></td></tr>';
+    });
+    return '<div class="am-table-wrap"><table class="am-table op-return-table"><thead><tr>' +
+      headings.map(heading => '<th scope="col">' + heading + '</th>').join('') +
+      '</tr></thead><tbody>' + body.join('') + '</tbody></table></div>';
   }
   function exchangeInputs(form, editor) {
     const reason = form.elements.reason.value;
@@ -1066,7 +1194,8 @@
     }
     if (!activeProducts().length) { M.toast('Chưa có sản phẩm đang kinh doanh để đổi hàng.'); return; }
     const requestId = uid('exchange');
-    const hasOpenShift = M.tradeShifts(ERP.today(),M.data.shifts,M.data.user.code).length > 0;
+    const isManager = M.data?.user?.role === 'manager';
+    const hasOpenShift = isManager || M.tradeShifts(ERP.today(),M.data.shifts,M.data.user.code).length > 0;
     const shiftField = hasOpenShift ? M.shiftField(ERP.today(),M.data.shifts,M.data.user.code) :
       '<div class="am-field op-exchange-shift"><span>Ca làm</span><div class="op-exchange-no-shift">'+
       '<span>Cửa hàng chưa có ca đang mở hôm nay.</span>'+
@@ -1116,8 +1245,8 @@
         const viewOriginal = form.querySelector('[data-view-original]');
         viewOriginal.onclick = () => {
           const invoice = invoices.find(row=>row.id === form.elements.invoiceId.value);
-          if (invoice) M.dialog({title:'Hóa đơn gốc '+invoice.id,body:window.AtinoDocuments.saleReceiptHtml(invoice,
-            {staff:M.data.staff,customers:M.data.customers})});
+          if (invoice) M.dialog({title:'Hóa đơn gốc '+invoice.id,wide:true,body:window.AtinoDocuments.saleReceiptHtml(invoice,
+            {staff:M.data.staff,customers:M.data.customers,products:M.data.products,detail:true})});
         };
         form.elements.invoiceId.addEventListener('change', () => {
           const invoice = invoices.find(row => row.id === form.elements.invoiceId.value);

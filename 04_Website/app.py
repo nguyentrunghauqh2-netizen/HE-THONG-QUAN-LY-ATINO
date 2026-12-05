@@ -10,7 +10,6 @@ import secrets
 from datetime import date
 from functools import wraps
 from pathlib import Path
-from uuid import uuid4
 
 from dotenv import load_dotenv
 from flask import Flask, jsonify, request, send_from_directory, session
@@ -218,7 +217,7 @@ def promotions():
 @manager_required
 def create_promotion():
     d = payload()
-    makm = string(d, 'makm', maxlen=40)
+    makm = string(d, 'makm', maxlen=10)
     tenkm = string(d, 'tenkm', maxlen=160)
     bd = str(date_ymd(string(d, 'ngaybd')))
     kt = str(date_ymd(string(d, 'ngaykt')))
@@ -230,7 +229,7 @@ def create_promotion():
     actions = [('INSERT INTO dbo.KHUYEN_MAI(MAKM,TENKM,NGAYBD,NGAYKT) VALUES(?,?,?,?)', (makm, tenkm, bd, kt))]
     seen = set()
     for item in details:
-        masp = string(item, 'masp', maxlen=40)
+        masp = string(item, 'masp', maxlen=10)
         if masp in seen:
             raise ValueError('Mot san pham khong duoc trung trong chuong trinh.')
         seen.add(masp)
@@ -269,7 +268,8 @@ def create_shift():
     kind = string(d,'loaica')
     if kind not in ('SANG','CHIEU','TOI'):
         raise ValueError('Ca phai la SANG, CHIEU hoac TOI.')
-    ma = 'CA-' + uuid4().hex[:20].upper()
+    sequence = single('SELECT NEXT VALUE FOR dbo.SEQ_ATINO_MA AS n')['n']
+    ma = f'CA{sequence:07d}'
     transaction([
         ('INSERT INTO dbo.CA_LAM_VIEC(MACA,NGAYLAM,LOAICA) VALUES (?,?,?)', (ma, day, kind)),
         ('INSERT INTO dbo.LAM_CA(MANV,MACA) VALUES(?,?)', (user_id(), ma)),
@@ -281,7 +281,7 @@ def create_shift():
 @manager_required
 def assign_shift(ma):
     d = payload()
-    employee = string(d,'manv',maxlen=40)
+    employee = string(d,'manv',maxlen=10)
     execute('INSERT INTO dbo.LAM_CA(MANV,MACA) VALUES(?,?)',employee,ma)
     return jsonify({'ok': True})
 
@@ -329,7 +329,7 @@ def receipts():
 def add_receipt():
     d = payload()
     return jsonify(procedure('EXEC dbo.SP_NHAP_HANG @MANV=?,@ChiTietJson=?,@MAPN=?',
-                             user_id(),as_items(d),string(d,'mapn',maxlen=40))),201
+                             user_id(),as_items(d),string(d,'mapn',maxlen=10))),201
 
 
 @app.get('/api/exports')
@@ -378,7 +378,7 @@ def sales():
     method=string(d,'pttt',maxlen=20)
     given=amount(d,'tienkhachdua',nullable=True)
     return jsonify(procedure('''EXEC dbo.SP_BAN_HANG @MANV=?,@MACA=?,@TENKH=?,@SDTKH=?,@PTTT=?,@TIENKHACHDUA=?,@ChiTietJson=?''',
-      user_id(),string(d,'maca',maxlen=40),string(d,'tenkh',required=False,maxlen=120),
+      user_id(),string(d,'maca',maxlen=10),string(d,'tenkh',required=False,maxlen=120),
       string(d,'sdtkh',required=False,maxlen=30),method,given,as_items(d))),201
 
 
@@ -398,7 +398,7 @@ def add_exchange():
     if d.get('da_kiem_tra') is not True:
         raise ValueError('Phai danh dau da kiem tra chat luong hang cu.')
     return jsonify(procedure('''EXEC dbo.SP_DOI_HANG @MANV=?,@MACA=?,@MAHD=?,@LYDODOI=?,@PTTT=?,@DaKiemTra=?,@ChiTietJson=?''',
-       user_id(),string(d,'maca',maxlen=40),string(d,'mahd',maxlen=40),
+       user_id(),string(d,'maca',maxlen=10),string(d,'mahd',maxlen=10),
        string(d,'lydodoi',maxlen=400),string(d,'pttt',required=False,maxlen=20),1,as_items(d))),201
 
 
